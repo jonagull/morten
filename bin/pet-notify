@@ -1,0 +1,53 @@
+#!/usr/bin/python3 -I
+"""Claude Code hook -> Morten. Usage: pet-notify working|done|needs_input|session_end
+
+Sends {"event", "session_id"} to the pet's socket. Never blocks or fails
+Claude Code: always exits 0, gives up after ~100 ms. If Morten isn't
+running, plays the sound itself for done / needs_input.
+"""
+import json, os, socket, subprocess, sys
+
+def main():
+    if os.environ.get("MORTEN_INTERNAL"):   # Morten's own summary runs: not a real session
+        return
+    event = sys.argv[1] if len(sys.argv) > 1 else "working"
+    data = {}
+    try:
+        data = {} if sys.stdin is None or sys.stdin.isatty() or event in ("open_panel", "record") else json.loads(sys.stdin.read() or "{}")
+    except Exception:
+        pass
+    ntype = str(data.get("notification_type", ""))
+    msg = json.dumps({
+        "event": event,
+        "session_id": str(data.get("session_id", "")),
+        "notification_type": ntype,
+        # only for the pet's inbox: where the transcript is, which Herdr terminal, the alert text
+        "transcript_path": str(data.get("transcript_path", "")),
+        "message": str(data.get("message", ""))[:500] if event == "needs_input" else "",
+        "cwd": str(data.get("cwd", "")),
+        "terminal": os.environ.get("HC_TERMINAL_ID", ""),
+    }) + "\n"
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "desktop-pet.sock")
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(0.1)
+        s.connect(path)
+        s.sendall(msg.encode())
+        s.close()
+        return
+    except Exception:
+        pass
+    sound = {"done": "done", "needs_input": "alert"}.get(event)
+    if sound and ntype != "idle_prompt":
+        here = os.path.dirname(os.path.realpath(__file__))
+        try:
+            subprocess.Popen([os.path.join(here, "pet-sound"), sound], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except Exception:
+            pass
+
+try:
+    main()
+except Exception:
+    pass
+sys.exit(0)
