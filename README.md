@@ -64,6 +64,10 @@ Global (set on first start, change them in Settings):
 | Ctrl+Alt+M | open / close the panel |
 | Ctrl+Alt+R | voice reply to the top agent |
 
+Plan limits (5-hour / weekly bars) come from Claude Code's status line: add
+`"statusLine": {"type": "command", "command": "~/code/morten/bin/pet-status"}` to `~/.claude/settings.json`.
+It prints nothing, so your status line stays empty.
+
 In the panel press `?` for all keys (`j`/`k`, Enter, `/` search, `n` new agent, `R` rename,
 Space record, `s` screenshot, `,` settings …).
 

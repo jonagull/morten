@@ -1,0 +1,19 @@
+#!/usr/bin/python3 -I
+"""Claude Code statusLine command: saves the plan's rate-limit usage for Morten. Prints nothing."""
+import json
+import os
+import sys
+import time
+
+try:
+    data = json.loads(sys.stdin.read() or "{}")
+    rl = data.get("rate_limits")
+    if rl:
+        d = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+        path = os.path.join(d, "morten-limits.json")
+        tmp = path + f".{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump({"rate_limits": rl, "at": time.time()}, f)
+        os.replace(tmp, path)
+except Exception:
+    pass

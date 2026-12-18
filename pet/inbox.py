@@ -751,6 +751,57 @@ def human(n):
     return str(int(n))
 
 
+LIMITS_FILE = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "morten-limits.json"
+
+
+def _until(ts):
+    s = int(ts - time.time())
+    if s <= 0:
+        return "now"
+    d, h, m = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    return f"{d}d {h}h" if d else f"{h}h {m:02d}m" if h else f"{m} min"
+
+
+class LimitBar(QWidget):
+    """One plan limit: label, filled bar, % used, time to reset."""
+    def __init__(self, label):
+        super().__init__()
+        self.label, self.pct, self.reset = label, None, 0
+        self.setFixedHeight(30)
+
+    def set(self, pct, reset):
+        self.pct, self.reset = pct, reset
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = self.width()
+        f = p.font(); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+        p.setPen(QColor(MUTED))
+        p.drawText(QRectF(0, 0, w, 14), Qt.AlignmentFlag.AlignLeft, self.label.upper())
+        if self.pct is None:
+            p.drawText(QRectF(0, 0, w, 14), Qt.AlignmentFlag.AlignRight, "no data yet")
+            pct = 0
+        else:
+            pct = max(0.0, min(100.0, float(self.pct)))
+            col = DONE if pct < 60 else "#E8B04B" if pct < 85 else ALERT
+            p.setPen(QColor(col))
+            f.setPixelSize(12); p.setFont(f)
+            txt = f"{pct:.0f}%"
+            p.drawText(QRectF(0, -1, w, 15), Qt.AlignmentFlag.AlignRight, txt)
+            p.setPen(QColor(MUTED))
+            f.setBold(False); f.setPixelSize(11); p.setFont(f)
+            tw = p.fontMetrics().horizontalAdvance(txt) + 10
+            p.drawText(QRectF(0, 0, w - tw, 14), Qt.AlignmentFlag.AlignRight, f"resets in {_until(self.reset)}")
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(LINE))
+        p.drawRoundedRect(QRectF(0, 19, w, 7), 3.5, 3.5)
+        if self.pct is not None:
+            p.setBrush(QColor(DONE if pct < 60 else "#E8B04B" if pct < 85 else ALERT))
+            p.drawRoundedRect(QRectF(0, 19, max(7, w * pct / 100), 7), 3.5, 3.5)
+
+
 class StatCard(QFrame):
     """A small card: big number, label, a muted sub line."""
     def __init__(self, label):
@@ -1113,6 +1164,19 @@ class InboxPanel(QWidget):
         ub = QVBoxLayout(self.usage_box)
         ub.setContentsMargins(0, 0, 0, 0)
         ub.setSpacing(6)
+        lim = QFrame()
+        lim.setObjectName("lim")
+        lim.setStyleSheet(f"QFrame#lim {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; }}")
+        ll = QHBoxLayout(lim)
+        ll.setContentsMargins(12, 8, 12, 8)
+        ll.setSpacing(18)
+        self.lim_5h, self.lim_7d = LimitBar("Session · 5h"), LimitBar("Week")
+        ll.addWidget(self.lim_5h, 1)
+        ll.addWidget(self.lim_7d, 1)
+        lim.setToolTip("Your Claude plan's usage limits, as Claude Code last reported them")
+        self.lim_box = lim
+        lim.hide()
+        ub.addWidget(lim)
         cards = QHBoxLayout()
         cards.setSpacing(6)
         self.c_tokens, self.c_wrote, self.c_turns, self.c_you = (StatCard("Tokens · 24h"), StatCard("Claude wrote"),
@@ -1708,6 +1772,7 @@ class InboxPanel(QWidget):
             b.setText(("✓ " if v == name else "") + label)
 
     def fetch_machines(self):
+        self.read_limits()
         if self.fetching_machines or not self.isVisible():
             return
         self.fetching_machines = True
@@ -1724,6 +1789,25 @@ class InboxPanel(QWidget):
             import usage as _u
             self.usage_ready.emit(_u.combined(HC, _m.machines(HC)))
         threading.Thread(target=work, daemon=True).start()
+
+    def read_limits(self):
+        try:
+            d = json.loads(LIMITS_FILE.read_text())
+        except Exception:
+            return
+        rl = d.get("rate_limits") or {}
+        now = time.time()
+        for bar, key in ((self.lim_5h, "five_hour"), (self.lim_7d, "seven_day")):
+            w = rl.get(key)
+            if w and (w.get("resets_at") or 0) > now:
+                bar.set(w.get("used_percentage"), w.get("resets_at"))
+            else:
+                bar.set(0 if w else None, (w or {}).get("resets_at") or 0)
+        age = int((now - d.get("at", now)) // 60)
+        self.lim_box.setToolTip("Your Claude plan's usage limits, as Claude Code last reported them"
+                                + (f" ({age} min ago)" if age else " (just now)"))
+        self.lim_box.show()
+        self.usage_box.show()
 
     def on_usage(self, u):
         self.fetching_usage = False
