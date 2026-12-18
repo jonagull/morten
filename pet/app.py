@@ -218,8 +218,13 @@ class Morten(QWidget):
         self.inbox.open_detail(item, item["kind"])
 
     def toggle_panel(self):
-        if self.inbox.isVisible():
+        """Global shortcut: open it; if it's open but behind/unfocused, bring it to you; if focused, close it."""
+        if self.inbox.isVisible() and self.inbox.isActiveWindow():
             self.inbox.hide()
+        elif self.inbox.isVisible():
+            self.inbox.raise_()
+            self.inbox.activateWindow()
+            self.inbox.force_focus()
         else:
             self.toast.hide()
             self.inbox.open_near(self)

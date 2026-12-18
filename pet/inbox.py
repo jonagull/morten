@@ -2671,6 +2671,8 @@ class InboxPanel(QWidget):
         self.usage_timer.start(60000)
 
     def force_focus(self):
+        if self.windowHandle():
+            self.windowHandle().requestActivate()
         if self.isVisible() and not self.isActiveWindow() and shutil.which("xdotool"):
             subprocess.run(["xdotool", "windowactivate", str(int(self.winId()))], capture_output=True, timeout=2)
         self.setFocus()
