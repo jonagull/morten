@@ -516,12 +516,57 @@ def herdr_screen(terminal, lines=800):
     return "\n".join(rows)
 
 
+URL_RE = re.compile(r"https?://[^\s<>\"'`]+")
+URL_CONT = re.compile(r"^\s*([A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]+)\s*$")
+
+
+def _url_spans(lines):
+    """{line: [(start, end, full_url)]}. A URL the terminal wrapped onto the next
+    line(s) is joined back together, so every piece links to the whole address."""
+    out, skip = {}, set()
+    for i, line in enumerate(lines):
+        for m in URL_RE.finditer(line):
+            if (i, m.start()) in skip:
+                continue
+            url, parts = m.group(0), [(i, m.start(), m.end())]
+            j = i
+            while m.end() == len(line.rstrip()) and j + 1 < len(lines) and len(line) >= 40:
+                c = URL_CONT.match(lines[j + 1])
+                if not c or "://" in c.group(1):
+                    break
+                j += 1
+                st = lines[j].index(c.group(1))
+                parts.append((j, st, st + len(c.group(1))))
+                skip.add((j, st))
+                url += c.group(1)
+                line = lines[j]
+            url = url.rstrip(".,;:)]'\"")
+            for (ln, a, b) in parts:
+                out.setdefault(ln, []).append((a, b, url))
+    return out
+
+
+def _linkify(line, spans, _h):
+    if not spans:
+        return _h.escape(line)
+    res, pos = [], 0
+    for a, b, url in sorted(spans):
+        res.append(_h.escape(line[pos:a]))
+        res.append(f'<a href="{_h.escape(url, quote=True)}" style="color:#8EC5FF; text-decoration: underline;">'
+                   f'{_h.escape(line[a:b])}</a>')
+        pos = b
+    res.append(_h.escape(line[pos:]))
+    return "".join(res)
+
+
 def screen_html(text, px=14):
     """Claude Code screen text as light HTML: steps bright, tool output dim, the spinner in amber."""
     import html as _h
     out = []
-    for line in text.splitlines():
-        e = _h.escape(line) or "&nbsp;"
+    lines = text.splitlines()
+    hrefs = _url_spans(lines)
+    for n, line in enumerate(lines):
+        e = _linkify(line, hrefs.get(n, []), _h) or "&nbsp;"
         st = line.lstrip()
         if st.startswith("⎿  ✗"):
             color = "#FF8A86"
@@ -1442,6 +1487,7 @@ class InboxPanel(QWidget):
         self.body.setOpenExternalLinks(True)
         self.body.document().setDocumentMargin(0)
         self.body.verticalScrollBar().valueChanged.connect(self.on_chat_scroll)
+        self.body.viewport().installEventFilter(self)   # select = copy
         inner.addWidget(self.body, 1)
         self.body_spacer = QWidget()
         self.body_spacer.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
@@ -2228,6 +2274,25 @@ class InboxPanel(QWidget):
         else:
             self.say(f"Not sent: {err or 'unknown error'}")
 
+    def copy_selection(self):
+        """Selecting text in the chat copies it right away, like Herdr does."""
+        cur = self.body.textCursor()
+        if not cur.hasSelection():
+            return
+        text = cur.selection().toPlainText()
+        if not text.strip() or text == getattr(self, "last_copied", None) and time.monotonic() - self.last_copy_t < 0.5:
+            return
+        from PyQt6.QtWidgets import QApplication
+        from PyQt6.QtGui import QClipboard
+        cb = QApplication.clipboard()
+        cb.setText(text)
+        if cb.supportsSelection():
+            cb.setText(text, QClipboard.Mode.Selection)
+        self.last_copied, self.last_copy_t = text, time.monotonic()
+        n = text.count("\n") + 1
+        self.toast(f"Copied {n} line{'s' if n != 1 else ''} · {len(text):,} characters" if n > 1
+                   else f"Copied {len(text):,} characters")
+
     def toast(self, msg):
         self.toast_lbl.setText(msg)
         self.toast_lbl.show()
@@ -2335,6 +2400,8 @@ class InboxPanel(QWidget):
         from PyQt6.QtCore import QEvent
         if not hasattr(self, "new_task"):        # still building the panel
             return False
+        if obj is self.body.viewport() and e.type() == QEvent.Type.MouseButtonRelease:
+            QTimer.singleShot(0, self.copy_selection)
         if obj is self.reply and self.slash_box.isVisible() and \
                 e.type() in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
             k, ctrl = e.key(), bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
