@@ -17,9 +17,9 @@ from pathlib import Path
 
 import plat
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
-from PyQt6.QtWidgets import (QScrollArea, QStackedWidget, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QTextEdit,
+from PyQt6.QtWidgets import (QApplication, QScrollArea, QStackedWidget, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QTextEdit,
                              QPushButton, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget)
 
 HC = shutil.which("hc") or str(Path.home() / ".local/bin/herdr-core")
@@ -745,8 +745,19 @@ class CircleButton(QPushButton):
 
 class Row(QPushButton):
     """One session in the overview: dot, name (+ session title), status on the right."""
+    hovered = pyqtSignal(object, bool)
+
+    def enterEvent(self, e):
+        self.hovered.emit(self, True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hovered.emit(self, False)
+        super().leaveEvent(e)
+
     def __init__(self, dot, name, sub, right, bold=False, badge=False, draft=False):
         super().__init__()
+        self.tip = ""
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setMinimumHeight(46 if sub else 38)
@@ -1092,6 +1103,22 @@ class InboxPanel(QWidget):
         self.items = []        # inbox: finished / needs-you, newest first
         self.transcripts = {}  # terminal -> transcript path (learned from hooks)
         self.prompts = {}      # terminal -> [your prompts to that agent, oldest first]
+        self.tip = QWidget(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+        self.tip.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        tl = QVBoxLayout(self.tip)
+        tl.setContentsMargins(0, 0, 0, 0)
+        self.tip_lbl = QLabel()
+        self.tip_lbl.setWordWrap(True)
+        self.tip_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.tip_lbl.setMaximumWidth(440)
+        self.tip_lbl.setStyleSheet(f"QLabel {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE};"
+                                   f" border-radius: 8px; padding: 8px 10px; font-family: {FONT}; font-size: 13px; }}")
+        tl.addWidget(self.tip_lbl)
+        self.tip_target = None
+        self.tip_row_term = None
+        self.tip_timer = QTimer(self)
+        self.tip_timer.setSingleShot(True)
+        self.tip_timer.timeout.connect(self.show_tip)
         self.hist_i = -1       # arrow-up position in those prompts (-1 = your draft)
         self.hist_draft = ""
         self.agents = []       # live Herdr agents
@@ -1281,7 +1308,7 @@ class InboxPanel(QWidget):
 
     def toggle_older(self):
         self.show_older = not self.show_older
-        self.render_overview()
+        self.render_overview(force=True)
 
     def fetch_agents(self):
         threading.Thread(target=lambda: self.agents_ready.emit(herdr_agents()), daemon=True).start()
@@ -1341,7 +1368,16 @@ class InboxPanel(QWidget):
                 out.append((i["kind"], dict(i, unread=True, title=""), i.get("ms", now)))
         return out
 
-    def render_overview(self):
+    def render_overview(self, force=False):
+        q0 = self.search.text().strip().lower() if hasattr(self, "search") else ""
+        sig = repr((q0, self.show_older, int(time.time() // 60), sorted(self.drafts),
+                    [(k, x.get("terminal"), x.get("where"), x.get("title"), x.get("unread"), int(ms // 60000),
+                      (self.prompts.get(x.get("terminal", "")) or [""])[-1]) for k, x, ms in self.entries()]))
+        if sig == getattr(self, "ov_sig", None) and not force and self.rows:
+            return                      # nothing changed: keep the rows (and whatever you're hovering)
+        self.ov_sig = sig
+        hovered = getattr(self, "tip_row_term", None)
+        self.hide_tip()
         while self.ov_list.count():
             it = self.ov_list.takeAt(0)
             w = it.widget()
@@ -1384,8 +1420,9 @@ class InboxPanel(QWidget):
             if last:
                 t = last if len(last) < 700 else last[:700] + "…"
                 head = html.escape(x.get("title") or x["where"])
-                r.setToolTip(f"<div style='max-width:420px'><b>{head}</b><br><span style='color:{MUTED}'>Last prompt</span>"
-                             f"<br>{html.escape(t).replace(chr(10), '<br>')}</div>")
+                r.tip = (f"<b>{head}</b><br><span style='color:{MUTED}'>Last prompt</span>"
+                         f"<br>{html.escape(t).replace(chr(10), '<br>')}")
+            r.hovered.connect(self.on_row_hover)
             r.clicked.connect(lambda _c, x=x, kind=kind: self.open_detail(x, kind))
             r.data = (x, kind)
             self.rows.append(r)
@@ -1443,6 +1480,45 @@ class InboxPanel(QWidget):
             self.ov_list.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
         self.ov_list.addStretch(1)
         self.select(min(self.sel, len(self.rows) - 1) if self.rows else 0, scroll=False)
+        if hovered:
+            for r in self.rows:
+                if r.data[0].get("terminal") == hovered and r.underMouse():
+                    self.on_row_hover(r, True, delay=0)
+
+    # ---------- hover card (Qt's own tooltip waits ~0.7 s and dies when the list refreshes) ----------
+    def on_row_hover(self, row, on, delay=150):
+        if not on:
+            if self.tip_target is row:
+                self.hide_tip()
+            return
+        self.tip_target = row
+        self.tip_row_term = row.data[0].get("terminal")
+        if not row.tip:
+            self.tip.hide()
+            return
+        self.tip_timer.start(delay)
+
+    def show_tip(self):
+        r = self.tip_target
+        if r is None or not r.tip or not r.isVisible() or not r.underMouse():
+            return
+        self.tip_lbl.setText(r.tip)
+        self.tip_lbl.adjustSize()
+        self.tip.adjustSize()
+        g = r.mapToGlobal(QPoint(0, r.height() + 4))
+        scr = (r.screen() or QApplication.primaryScreen()).availableGeometry()
+        x = max(scr.left(), min(g.x() + 24, scr.right() - self.tip.width()))
+        y = g.y() if g.y() + self.tip.height() < scr.bottom() else r.mapToGlobal(QPoint(0, 0)).y() - self.tip.height() - 4
+        self.tip.move(x, y)
+        self.tip.show()
+        self.tip.raise_()
+
+    def hide_tip(self):
+        self.tip_timer.stop()
+        self.tip_target = None
+        self.tip_row_term = None
+        if hasattr(self, "tip"):
+            self.tip.hide()
 
     # ---------- detail page ----------
     def build_detail(self):
@@ -1701,7 +1777,7 @@ class InboxPanel(QWidget):
 
     def mark_all_read(self):
         self.mark_seen([e[1] for e in self.entries() if e[0] == "done" and e[1]["unread"]])
-        self.render_overview()
+        self.render_overview(force=True)
         self.toast("All marked read  ✓")
 
     @staticmethod
@@ -1766,12 +1842,13 @@ class InboxPanel(QWidget):
         self.current = None
         self.live_timer.stop()
         self.stack.setCurrentIndex(0)
-        self.render_overview()
+        self.render_overview(force=True)
         self.fetch_agents()
         if self.focusWidget() is not self.search:
             self.setFocus()
 
     def open_detail(self, x, kind):
+        self.hide_tip()
         term = x.get("terminal", "")
         item = next((i for i in self.items if (term and i["terminal"] == term) or i["sid"] == x.get("sid")), None)
         if item is None:
@@ -2921,7 +2998,7 @@ class InboxPanel(QWidget):
         self.new_name.clear()
         self.new_task.clear()
         self.stack.setCurrentIndex(0)
-        self.render_overview()
+        self.render_overview(force=True)
         self.toast(f"Started {label}  ✓")
         self.setFocus()
         QTimer.singleShot(1500, self.fetch_agents)
@@ -2951,7 +3028,7 @@ class InboxPanel(QWidget):
         if self.stack.currentIndex() != 0:
             self.show_overview()
         if not self.rows:
-            self.render_overview()
+            self.render_overview(force=True)
         if not self.rows:
             return self.toast("No agent to talk to yet.")
         self.rows[self.sel].click()
@@ -3054,6 +3131,7 @@ class InboxPanel(QWidget):
                 pass
 
     def hideEvent(self, e):
+        self.hide_tip()
         self.poll.stop()
         self.mach_timer.stop()
         self.usage_timer.stop()
