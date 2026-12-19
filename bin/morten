@@ -10,6 +10,7 @@ done
 DIR="$(cd "$(dirname "$SRC")/.." && pwd)"
 APP="$DIR/pet/app.py"
 PY="$DIR/.venv/bin/python"
+unset HC_SCOPE HC_TERMINAL_SOCKET HC_TERMINAL_ID   # replies come from you, not from the terminal that started him
 if [ "$(uname)" = Darwin ]; then LOG="$HOME/.morten/morten.log"; else LOG="/tmp/morten-$USER.log"; fi
 
 running() { pgrep -f "$APP" >/dev/null; }

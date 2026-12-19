@@ -3,6 +3,7 @@ message and let you answer it (typed or spoken) without leaving what you do.
 
 Replies go to the session's Herdr terminal with `hc send`.
 """
+import html
 import json
 import math
 import os
@@ -456,9 +457,11 @@ def _detail(addr):
     try:
         out = subprocess.run([HC, "get", addr, "--json"], capture_output=True, text=True, timeout=2)
         d = json.loads(out.stdout)
-        return {"since": d.get("status_ms") or d.get("created_ms") or 0, "title": d.get("title") or ""}
+        fg = d.get("foreground") or {}
+        return {"since": d.get("status_ms") or d.get("created_ms") or 0, "title": d.get("title") or "",
+                "pid": fg.get("pid") if fg.get("name") == "claude" else None}
     except Exception:
-        return {"since": 0, "title": ""}
+        return {"since": 0, "title": "", "pid": None}
 
 
 def herdr_agents():
@@ -477,7 +480,7 @@ def herdr_agents():
              "status": t.get("status") or "idle", "turn": t.get("turn", 0)}
         key = (a["status"], a["turn"])
         hit = _DETAIL_CACHE.get(a["terminal"])
-        if hit and hit[0] == key:
+        if hit and hit[0] == key and hit[1].get("pid"):
             a.update(hit[1])
         else:
             todo.append((a, key))
@@ -797,6 +800,7 @@ SHORTCUTS = [
     ("Inside an agent", [("Space", "Start / stop recording"), ("Enter", "Send (also while recording)"),
                          ("i", "Type a reply (then Esc = vim normal mode)"), ("V  /  v", "Vim: select lines / text, then y d c p > <"), ("1  2  3", "Quick replies"), ("f", "Last reply only"),
                          ("c", "Conversation"), ("t", "Chat (the default view)"), ("j  /  k", "Scroll the text"), ("o", "Open in Herdr"), ("d", "Trash the draft"), ("s", "Screenshot into the reply"),
+                         ("↑  /  ↓", "In the reply box: your earlier prompts to this agent"),
                          ("h  /  ←", "Back to the list"), ("Ctrl+Enter", "Send while typing")]),
 ]
 
@@ -1087,6 +1091,9 @@ class InboxPanel(QWidget):
         self.setStyleSheet(STYLE)
         self.items = []        # inbox: finished / needs-you, newest first
         self.transcripts = {}  # terminal -> transcript path (learned from hooks)
+        self.prompts = {}      # terminal -> [your prompts to that agent, oldest first]
+        self.hist_i = -1       # arrow-up position in those prompts (-1 = your draft)
+        self.hist_draft = ""
         self.agents = []       # live Herdr agents
         self.show_older = False
         self.current = None
@@ -1279,10 +1286,33 @@ class InboxPanel(QWidget):
     def fetch_agents(self):
         threading.Thread(target=lambda: self.agents_ready.emit(herdr_agents()), daemon=True).start()
 
+    def fetch_prompts(self, agents, force=False):
+        """Each agent's own prompts (for the hover in the list and arrow-up in the reply box)."""
+        import prompts
+        by_machine = {}
+        for a in agents or []:
+            if a.get("pid"):
+                m = a["terminal"].split("/")[0] if "/" in a["terminal"] else ""
+                by_machine.setdefault(m, []).append(a)
+
+        def work(m, group):
+            got = prompts.fetch(HC, m, [a["pid"] for a in group], force=force)
+            changed = False
+            for a in group:
+                v = got.get(str(a["pid"]))
+                if v is not None and self.prompts.get(a["terminal"]) != v:
+                    self.prompts[a["terminal"]] = v
+                    changed = True
+            if changed:
+                self.agents_ready.emit(None)     # repaint the list
+        for m, group in by_machine.items():
+            threading.Thread(target=work, args=(m, group), daemon=True).start()
+
     def on_agents(self, agents):
         if agents is not None:
             first = not self.agents
             self.agents = agents
+            self.fetch_prompts(agents)
             if first or not getattr(self, "warmed", False):
                 self.warmed = True
                 for kind, x, _ms in self.entries():          # warm the ones you're likely to open
@@ -1322,7 +1352,8 @@ class InboxPanel(QWidget):
         q = self.search.text().strip().lower() if hasattr(self, "search") else ""
         all_ = self.entries()
         if q:
-            found = sorted([e for e in all_ if q in (e[1]["where"] + " " + e[1].get("title", "")).lower()], key=lambda e: -e[2])
+            found = sorted([e for e in all_ if q in (e[1]["where"] + " " + e[1].get("title", "") + " " +
+                                                    " ".join(self.prompts.get(e[1].get("terminal", ""), [])[-5:])).lower()], key=lambda e: -e[2])
             needs, done_, running, recent_, older, older_list = [], [], [], found, 0, []
         else:
             fresh = lambda e: e[1]["unread"] or now - e[2] < self.RECENT_MS
@@ -1343,8 +1374,18 @@ class InboxPanel(QWidget):
             unread_done = kind == "done" and x["unread"]
             color = ACCENT if unread_done else {"alert": ALERT, "done": DONE, "working": "#E8B04B"}.get(kind, MUTED)
             right = {"alert": "needs you", "working": "working"}.get(kind) or ago(ms) or kind
-            r = Row(color, x["where"], x.get("title", ""), right, bold=x["unread"] or kind == "alert",
+            ps = self.prompts.get(x.get("terminal", "")) or []
+            last = ps[-1] if ps else ""
+            sub = x.get("title", "")
+            if kind == "working" and last:
+                sub = "› " + " ".join(last.split())
+            r = Row(color, x["where"], sub, right, bold=x["unread"] or kind == "alert",
                     draft=self.draft_key(x) in self.drafts)
+            if last:
+                t = last if len(last) < 700 else last[:700] + "…"
+                head = html.escape(x.get("title") or x["where"])
+                r.setToolTip(f"<div style='max-width:420px'><b>{head}</b><br><span style='color:{MUTED}'>Last prompt</span>"
+                             f"<br>{html.escape(t).replace(chr(10), '<br>')}</div>")
             r.clicked.connect(lambda _c, x=x, kind=kind: self.open_detail(x, kind))
             r.data = (x, kind)
             self.rows.append(r)
@@ -1743,6 +1784,8 @@ class InboxPanel(QWidget):
         if self.current is not None and self.current is not item:
             self.save_draft()
         self.reply.setPlainText(self.drafts.get(self.draft_key(item), ""))
+        self.hist_i = -1
+        self.fetch_prompts([a for a in self.agents if a["terminal"] == term], force=True)
         self.current_for_shots = item
         self.reply.moveCursor(self.reply.textCursor().MoveOperation.End)
         self.base_text = ""
@@ -2215,7 +2258,36 @@ class InboxPanel(QWidget):
     # ---------- reply ----------
     sent = pyqtSignal(object, str, bool, str)   # item, text, ok, error
 
+    def prompt_history(self, key):
+        """Arrow up / down on the first / last line walks through your earlier prompts to this agent."""
+        from PyQt6.QtGui import QTextCursor
+        it = self.current or {}
+        ps = self.prompts.get(it.get("terminal", "")) or []
+        cur = self.reply.textCursor()
+        doc = self.reply.document()
+        if key == Qt.Key.Key_Up:
+            if cur.blockNumber() != 0 or not ps or self.hist_i >= len(ps) - 1:
+                return False
+            if self.hist_i == -1:
+                self.hist_draft = self.reply.toPlainText()
+            self.hist_i += 1
+            text = ps[-1 - self.hist_i]
+        else:
+            if cur.blockNumber() != doc.blockCount() - 1 or self.hist_i < 0:
+                return False
+            self.hist_i -= 1
+            text = self.hist_draft if self.hist_i < 0 else ps[-1 - self.hist_i]
+        self.reply.setPlainText(text)
+        c = self.reply.textCursor()
+        c.movePosition(QTextCursor.MoveOperation.End)
+        self.reply.setTextCursor(c)
+        n = len(ps)
+        if not self.recording:
+            self.say(f"Prompt {n - self.hist_i} of {n}  ·  ↑ older  ↓ newer" if self.hist_i >= 0 else "")
+        return True
+
     def do_send(self):
+        self.hist_i = -1
         if self.recording:   # Send while recording: finish the transcript, then send it
             self.send_after_final = True
             self.rec.setEnabled(False)
@@ -2422,6 +2494,9 @@ class InboxPanel(QWidget):
                     else:
                         self.slash_pick(self.slash_sel)
                 return True
+        if obj is self.reply and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) \
+                and not e.modifiers() and (not self.vim.enabled or self.vim.mode == "INSERT") and self.prompt_history(e.key()):
+            return True
         if obj is self.reply and e.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
             self.composer.setProperty("focused", "true" if e.type() == QEvent.Type.FocusIn else "false")
             self.composer.style().unpolish(self.composer)
