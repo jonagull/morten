@@ -18,7 +18,18 @@ if [ "$(uname)" = Linux ] && ! ldconfig -p 2>/dev/null | grep -q libxcb-cursor; 
 fi
 echo "2/3  Connecting Claude Code"
 .venv/bin/python bin/morten-setup
-echo "3/3  Starting Morten"
+echo "3/3  Adding the morten command"
+LINK=""
+for d in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+  case ":$PATH:" in *":$d:"*) [ -w "$d" ] && { LINK="$d/morten"; break; } ;; esac
+done
+if [ -z "$LINK" ]; then
+  mkdir -p "$HOME/.local/bin"; LINK="$HOME/.local/bin/morten"
+  echo "     note: add ~/.local/bin to your PATH to use the morten command, e.g.:"
+  echo "           echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"
+fi
+ln -sf "$PWD/bin/morten" "$LINK"
+echo "     $LINK"
 bin/morten
 if [ "$(uname)" = Darwin ]; then
   cat <<'MSG'
@@ -27,7 +38,7 @@ macOS will ask for a few permissions (System Settings > Privacy & Security):
   - Input Monitoring: lets him type along and catch Ctrl+Option+M / Ctrl+Option+R
   - Microphone: voice replies
   - Screen Recording: the screenshot tool
-Allow them for the app that started Morten (your terminal), then run: bin/morten stop && bin/morten
+Allow them for the app that started Morten (your terminal), then run: morten restart
 MSG
 fi
-echo "Done. Click Morten, or press Ctrl+Alt+M (Ctrl+Option+M on a Mac)."
+echo "Done. Type 'morten help' for commands. Click Morten, or press Ctrl+Alt+M (Ctrl+Option+M on a Mac)."

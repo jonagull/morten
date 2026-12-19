@@ -27,35 +27,46 @@ Claude Code agents.
 - Python 3.9+.
 - Linux only: `parec` / `paplay` (PulseAudio or PipeWire) and `libxcb-cursor0`.
 - [Claude Code](https://claude.com/claude-code).
-- Optional: [Herdr](#herdr) for the agents panel, replies, rename and new agents.
+- Optional: [Herdr](#do-i-need-herdr) for the agents panel, replies, rename and new agents.
 
 ## Install
 
 ```sh
-git clone https://github.com/jonagull/morten.git
-cd morten
+git clone https://github.com/jonagull/morten.git ~/code/morten
+cd ~/code/morten
 ./install.sh
 ```
 
-The installer:
+That's it: he appears in the bottom-right corner. The installer:
 
 1. makes a Python environment in `.venv` and installs the packages,
 2. adds Morten's hooks (and a silent status line, if you don't have one) to `~/.claude/settings.json`,
    merging with what's there and writing a backup first,
-3. sets him to start at login and starts him now.
+3. adds the `morten` command (a link in `~/.local/bin`, or Homebrew's `bin` on a Mac),
+4. sets him to start at login and starts him now.
 
-On macOS, allow these for your terminal in System Settings → Privacy & Security, then run
-`bin/morten stop && bin/morten`:
+Claude Code sessions that were already open pick up the hooks after a restart.
+
+On macOS, allow these for your terminal in System Settings → Privacy & Security, then run `morten restart`:
 
 - **Input Monitoring:** typing along, and the global shortcuts
 - **Microphone:** voice replies
 - **Screen Recording:** the screenshot tool
 
-Commands:
+## Commands
 
-- `bin/morten` starts him, `bin/morten stop` stops him.
-- `bin/morten-setup --remove` takes the hooks and autostart out again.
-- Log: `~/.morten/morten.log` (macOS) or `/tmp/morten-$USER.log` (Linux).
+| Command | |
+|---|---|
+| `morten` | start him |
+| `morten stop` | stop him |
+| `morten restart` | restart him |
+| `morten status` | is he running, which version |
+| `morten update` | get the latest version from GitHub, update packages and hooks, restart |
+| `morten logs` | show the end of his log |
+| `morten setup` | re-add the Claude Code hooks and start-at-login |
+| `morten uninstall` | remove the hooks, start-at-login and the `morten` command (the folder stays) |
+
+Log: `~/.morten/morten.log` (macOS) or `/tmp/morten-$USER.log` (Linux).
 
 The hook always exits 0 within ~20 ms, so it can never slow down or block Claude Code.
 
@@ -74,12 +85,19 @@ Plan limits (5-hour / weekly bars) come from Claude Code's status line. `install
 In the panel press `?` for all keys (`j`/`k`, Enter, `/` search, `n` new agent, `R` rename,
 Space record, `s` screenshot, `,` settings …).
 
-## Herdr
+## Do I need Herdr?
 
-The agents panel reads and talks to agents through Herdr's `hc` CLI
-(`hc ls`, `hc read`, `hc send`, `hc put`). Without Herdr, Morten still reacts to Claude Code
-(working / done / needs you, sounds, the finish toast, usage cards, this PC's stats), but the
-agents list, replies, rename and new agents need it.
+No. Morten works with plain Claude Code in any terminal. Herdr adds the agents panel.
+
+| | Claude Code only | With Herdr |
+|---|---|---|
+| The dog, typing along, scroll / pet / drag | ✓ | ✓ |
+| Working dots, done hop + chime, needs-you **!**, failure face | ✓ | ✓ |
+| Finish toast, usage cards, plan limits, this PC's stats | ✓ | ✓ |
+| Agents list, live chat view, replies (typed or voice), screenshots | | ✓ |
+| Rename agents, start new ones, other machines' stats | | ✓ |
+
+The panel reads and talks to agents through Herdr's `hc` CLI (`hc ls`, `hc read`, `hc send`, `hc put`).
 
 ## Privacy
 
@@ -93,7 +111,7 @@ agents list, replies, rename and new agents need it.
 ## Layout
 
 ```
-bin/       morten (launcher), morten-setup (hooks + autostart), pet-notify (Claude hook),
+bin/       morten (the CLI), morten-setup (hooks + autostart), pet-notify (Claude hook),
            pet-status (plan limits), pet-sound
 pet/       app.py (the dog), inbox.py (panel), vim.py, snip.py, toast.py,
            machines.py, usage.py, keys.py (shortcuts), plat.py (macOS / Linux differences)

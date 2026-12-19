@@ -1,14 +1,84 @@
 #!/bin/sh
-# Start Morten in the background (only one at a time). `bin/morten stop` stops him.
-DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# morten: start, stop and update the desktop dog. Run `morten help` for the list.
+
+# Find the repo folder, following the symlink install.sh puts on your PATH.
+SRC="$0"
+while [ -L "$SRC" ]; do
+  T="$(readlink "$SRC")"
+  case "$T" in /*) SRC="$T" ;; *) SRC="$(dirname "$SRC")/$T" ;; esac
+done
+DIR="$(cd "$(dirname "$SRC")/.." && pwd)"
 APP="$DIR/pet/app.py"
-if [ "$1" = stop ]; then pkill -f "$APP" && echo "Morten stopped."; exit 0; fi
-pgrep -f "$APP" >/dev/null && { echo "Morten is already running."; exit 0; }
-if [ "$(uname)" = Darwin ]; then
-  mkdir -p "$HOME/.morten"
-  nohup "$DIR/.venv/bin/python" "$APP" >"$HOME/.morten/morten.log" 2>&1 </dev/null &
-else
-  LD_LIBRARY_PATH="$DIR/.vendor/root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-    setsid "$DIR/.venv/bin/python" "$APP" >"/tmp/morten-$USER.log" 2>&1 </dev/null &
-fi
-echo "Morten started."
+PY="$DIR/.venv/bin/python"
+if [ "$(uname)" = Darwin ]; then LOG="$HOME/.morten/morten.log"; else LOG="/tmp/morten-$USER.log"; fi
+
+running() { pgrep -f "$APP" >/dev/null; }
+
+start() {
+  running && { echo "Morten is already running."; return 0; }
+  [ -x "$PY" ] || { echo "Morten isn't installed yet. Run: $DIR/install.sh"; exit 1; }
+  if [ "$(uname)" = Darwin ]; then
+    mkdir -p "$HOME/.morten"
+    nohup "$PY" "$APP" >"$LOG" 2>&1 </dev/null &
+  else
+    LD_LIBRARY_PATH="$DIR/.vendor/root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+      setsid "$PY" "$APP" >"$LOG" 2>&1 </dev/null &
+  fi
+  echo "Morten started."
+}
+
+stop() {
+  if running; then
+    pkill -f "$APP"
+    i=0; while running && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    echo "Morten stopped."
+  else
+    echo "Morten isn't running."
+  fi
+}
+
+case "${1:-start}" in
+  start)   start ;;
+  stop)    stop ;;
+  restart) stop; start ;;
+  status)
+    if running; then echo "Morten is running."; else echo "Morten isn't running."; fi
+    echo "Folder:  $DIR"
+    echo "Version: $(git -C "$DIR" log -1 --format='%h  %s  (%cr)' 2>/dev/null)"
+    echo "Log:     $LOG" ;;
+  update)
+    echo "Checking GitHub for updates…"
+    OLD="$(git -C "$DIR" rev-parse HEAD)"
+    git -C "$DIR" pull --ff-only -q || {
+      echo "Couldn't update automatically (your copy has local changes or a different history)."
+      echo "To throw away local changes and match GitHub: git -C \"$DIR\" fetch && git -C \"$DIR\" reset --hard origin/main"
+      exit 1; }
+    if [ "$OLD" = "$(git -C "$DIR" rev-parse HEAD)" ]; then echo "Already up to date."; exit 0; fi
+    git -C "$DIR" log --format='  • %s' "$OLD..HEAD"
+    "$DIR/.venv/bin/pip" install -q -r "$DIR/requirements.txt"
+    "$PY" "$DIR/bin/morten-setup" >/dev/null
+    stop >/dev/null; start
+    echo "Updated." ;;
+  logs)    tail -n 50 "$LOG" ;;
+  setup)   shift; "$PY" "$DIR/bin/morten-setup" "$@" ;;
+  uninstall)
+    stop
+    "$PY" "$DIR/bin/morten-setup" --remove
+    for L in "$HOME/.local/bin/morten" /opt/homebrew/bin/morten /usr/local/bin/morten; do
+      [ -L "$L" ] && [ "$(readlink "$L")" = "$DIR/bin/morten" ] && rm "$L" && echo "removed $L"
+    done
+    echo "Morten is uninstalled. Delete $DIR to remove the files too." ;;
+  help|-h|--help)
+    cat <<EOF
+morten              start him
+morten stop         stop him
+morten restart      restart him
+morten status       is he running, which version
+morten update       get the latest version from GitHub and restart
+morten logs         show the end of his log
+morten setup        re-add the Claude Code hooks and start-at-login
+morten uninstall    remove hooks, start-at-login and the morten command
+EOF
+    ;;
+  *) echo "Unknown command: $1. Try: morten help"; exit 1 ;;
+esac
