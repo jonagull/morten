@@ -3,8 +3,10 @@
 set -e
 cd "$(dirname "$0")"
 PY=""
-for p in python3.13 python3.12 python3.11 python3.10 python3; do
-  if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then PY="$p"; break; fi
+# Prefer versions every package has wheels for; Homebrew's folder is checked too.
+for p in python3.12 python3.13 python3.11 python3.10 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.13 \
+         /opt/homebrew/opt/python@3.12/bin/python3.12 /opt/homebrew/opt/python@3.13/bin/python3.13 python3; do
+  if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then PY="$p"; break; fi
 done
 [ -n "$PY" ] || { echo "Morten needs Python 3.9 or newer."; exit 1; }
 echo "1/3  Python environment ($($PY --version))"
