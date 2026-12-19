@@ -21,6 +21,7 @@ for pid in sys.argv[1:]:
     except Exception:
         pass
 out = {pid: [] for pid in sys.argv[1:]}
+ts = {}
 try:
     with open(os.path.join(home, "history.jsonl"), "rb") as f:
         f.seek(0, 2)
@@ -36,7 +37,8 @@ for line in lines:
     pid = want.get(e.get("sessionId"))
     if pid and e.get("display"):
         out[pid].append(e["display"])
-print(json.dumps({p: v[-40:] for p, v in out.items()}))
+        ts[pid] = e.get("timestamp") or 0
+print(json.dumps({p: {"prompts": v[-40:], "ts": ts.get(p, 0)} for p, v in out.items()}))
 '''
 
 _TAGS = re.compile(r"</?hc\b[^>]*>")
@@ -50,7 +52,8 @@ def clean(p):
 
 
 def fetch(hc, machine, pids, force=False):
-    """{pid: [prompt, ...]} for Claude processes on `machine` ("" = this computer)."""
+    """{pid: {"prompts": [prompt, ...], "ts": ms of the last one}} for Claude processes on `machine`
+    ("" = this computer)."""
     pids = sorted({str(p) for p in pids if p})
     if not pids:
         return {}
@@ -63,7 +66,7 @@ def fetch(hc, machine, pids, force=False):
     try:
         out = subprocess.run(cmd, input=None if not machine else SCRIPT, capture_output=True,
                              text=True, timeout=3 if not machine else 8)
-        data = {p: [clean(x) for x in v] for p, v in json.loads(out.stdout).items()}
+        data = {p: {"prompts": [clean(x) for x in v["prompts"]], "ts": v["ts"]} for p, v in json.loads(out.stdout).items()}
     except Exception:
         return hit[1] if hit else {}
     _CACHE[machine] = (time.time(), data)

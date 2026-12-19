@@ -13,9 +13,10 @@ Claude Code agents.
 - A failed tool call or turn gets a sad face and a red X.
 - Click him (or press **Ctrl+Alt+M**) for the agents panel:
   - every agent, grouped: Needs you / Done (unread, blue dot) / Running / Recent
-  - running agents show the prompt they're working on (hover a row for the full prompt; search finds prompts too)
+  - running agents show the prompt they're working on, what they're doing right now, and for how long;
+    hover a row for the full prompt (search finds prompts too), and stop one with ■ or `x`
   - open one to see the chat as Claude Code shows it, live
-  - reply by typing (with optional Vim keys) or by voice (local Whisper, live text)
+  - reply by typing (Enter sends, Shift+Enter for a new line; optional Vim keys) or by voice (local Whisper, live text)
   - arrow up in the reply box walks back through your earlier prompts to that agent, like in Claude Code
   - type `/` for Claude Code's commands and every skill the agent can use (yours, the project's, plugins')
   - attach screenshots (press `s`, drag an area)

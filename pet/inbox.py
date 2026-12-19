@@ -458,10 +458,12 @@ def _detail(addr):
         out = subprocess.run([HC, "get", addr, "--json"], capture_output=True, text=True, timeout=2)
         d = json.loads(out.stdout)
         fg = d.get("foreground") or {}
+        st = d.get("status") or {}
         return {"since": d.get("status_ms") or d.get("created_ms") or 0, "title": d.get("title") or "",
-                "pid": fg.get("pid") if fg.get("name") == "claude" else None}
+                "pid": fg.get("pid") if fg.get("name") == "claude" else None,
+                "step": st.get("msg", "") if st.get("state") == "working" else ""}
     except Exception:
-        return {"since": 0, "title": "", "pid": None}
+        return {"since": 0, "title": "", "pid": None, "step": ""}
 
 
 def herdr_agents():
@@ -480,7 +482,7 @@ def herdr_agents():
              "status": t.get("status") or "idle", "turn": t.get("turn", 0)}
         key = (a["status"], a["turn"])
         hit = _DETAIL_CACHE.get(a["terminal"])
-        if hit and hit[0] == key and hit[1].get("pid"):
+        if hit and hit[0] == key and hit[1].get("pid") and a["status"] != "working":   # working: fresh step every time
             a.update(hit[1])
         else:
             todo.append((a, key))
@@ -492,6 +494,11 @@ def herdr_agents():
                 _DETAIL_CACHE[a["terminal"]] = (key, d)
                 a.update(d)
     return res
+
+
+def span(ms):
+    s = max(0, int(ms / 1000))
+    return f"{s}s" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h {s % 3600 // 60}m"
 
 
 def ago(ms):
@@ -746,6 +753,7 @@ class CircleButton(QPushButton):
 class Row(QPushButton):
     """One session in the overview: dot, name (+ session title), status on the right."""
     hovered = pyqtSignal(object, bool)
+    stop_clicked = pyqtSignal()
 
     def enterEvent(self, e):
         self.hovered.emit(self, True)
@@ -755,12 +763,12 @@ class Row(QPushButton):
         self.hovered.emit(self, False)
         super().leaveEvent(e)
 
-    def __init__(self, dot, name, sub, right, bold=False, badge=False, draft=False):
+    def __init__(self, dot, name, sub, right, bold=False, badge=False, draft=False, step="", stoppable=False):
         super().__init__()
         self.tip = ""
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setMinimumHeight(46 if sub else 38)
+        self.setMinimumHeight((46 if sub else 38) + (16 if step else 0))
         self.set_selected(False)
         h = QHBoxLayout(self)
         h.setContentsMargins(10, 6, 10, 6)
@@ -777,6 +785,11 @@ class Row(QPushButton):
             t.setStyleSheet(f"font-size: 12px; color: {MUTED};")
             v.addWidget(t)
             labels.append(t)
+        if step:
+            st = QLabel("⎿ " + (step if len(step) < 56 else step[:54] + "…"))
+            st.setStyleSheet("font-size: 12px; color: #C9A25A;")
+            v.addWidget(st)
+            labels.append(st)
         h.addLayout(v, 1)
         if draft:
             pen = QLabel()
@@ -791,6 +804,18 @@ class Row(QPushButton):
             r.setFixedHeight(18)
         h.addWidget(r, 0, Qt.AlignmentFlag.AlignVCenter)
         labels.append(r)
+        if stoppable:
+            sb = QPushButton()
+            sb.setIcon(icon("stop", MUTED, 14))
+            sb.setIconSize(QSize(14, 14))
+            sb.setFixedSize(26, 26)
+            sb.setCursor(Qt.CursorShape.PointingHandCursor)
+            sb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            sb.setToolTip("Stop this agent (like Esc in Claude Code)")
+            sb.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid {LINE}; border-radius: 13px; }}"
+                             f" QPushButton:hover {{ background: #3A2326; border-color: {ALERT}; }}")
+            sb.clicked.connect(self.stop_clicked.emit)
+            h.addWidget(sb, 0, Qt.AlignmentFlag.AlignVCenter)
         for w in labels:
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
@@ -812,7 +837,8 @@ SHORTCUTS = [
                          ("i", "Type a reply (then Esc = vim normal mode)"), ("V  /  v", "Vim: select lines / text, then y d c p > <"), ("1  2  3", "Quick replies"), ("f", "Last reply only"),
                          ("c", "Conversation"), ("t", "Chat (the default view)"), ("j  /  k", "Scroll the text"), ("o", "Open in Herdr"), ("d", "Trash the draft"), ("s", "Screenshot into the reply"),
                          ("↑  /  ↓", "In the reply box: your earlier prompts to this agent"),
-                         ("h  /  ←", "Back to the list"), ("Ctrl+Enter", "Send while typing")]),
+                         ("x", "Stop the agent (also in the list)"),
+                         ("h  /  ←", "Back to the list"), ("Enter", "Send while typing"), ("Shift+Enter", "New line")]),
 ]
 
 
@@ -1086,6 +1112,7 @@ class KeyCapture(QPushButton):
 class InboxPanel(QWidget):
     replied = pyqtSignal(str)  # session_id
     agents_ready = pyqtSignal(object)
+    stopped = pyqtSignal(str, bool)
     summary_ready = pyqtSignal(object, str)
     added = pyqtSignal(object)
     screen_ready = pyqtSignal(str, str)
@@ -1103,6 +1130,8 @@ class InboxPanel(QWidget):
         self.items = []        # inbox: finished / needs-you, newest first
         self.transcripts = {}  # terminal -> transcript path (learned from hooks)
         self.prompts = {}      # terminal -> [your prompts to that agent, oldest first]
+        self.prompt_ts = {}    # terminal -> ms of the last prompt (= when the current turn started)
+        self.work_seen = {}    # (terminal, turn) -> ms Morten first saw it working (fallback)
         self.tip = QWidget(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
         self.tip.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         tl = QVBoxLayout(self.tip)
@@ -1132,6 +1161,7 @@ class InboxPanel(QWidget):
         self.recording = False
         self.base_text = ""
         self.agents_ready.connect(self.on_agents)
+        self.stopped.connect(self.on_stopped)
         self.sent.connect(self.on_sent)
         self.summary_ready.connect(self.on_summary)
         self.screen_ready.connect(self.on_screen)
@@ -1327,9 +1357,11 @@ class InboxPanel(QWidget):
             changed = False
             for a in group:
                 v = got.get(str(a["pid"]))
-                if v is not None and self.prompts.get(a["terminal"]) != v:
-                    self.prompts[a["terminal"]] = v
+                if v is not None and self.prompts.get(a["terminal"]) != v["prompts"]:
+                    self.prompts[a["terminal"]] = v["prompts"]
                     changed = True
+                if v is not None:
+                    self.prompt_ts[a["terminal"]] = v["ts"]
             if changed:
                 self.agents_ready.emit(None)     # repaint the list
         for m, group in by_machine.items():
@@ -1372,7 +1404,8 @@ class InboxPanel(QWidget):
         q0 = self.search.text().strip().lower() if hasattr(self, "search") else ""
         sig = repr((q0, self.show_older, int(time.time() // 60), sorted(self.drafts),
                     [(k, x.get("terminal"), x.get("where"), x.get("title"), x.get("unread"), int(ms // 60000),
-                      (self.prompts.get(x.get("terminal", "")) or [""])[-1]) for k, x, ms in self.entries()]))
+                      (self.prompts.get(x.get("terminal", "")) or [""])[-1], x.get("step"),
+                      self.prompt_ts.get(x.get("terminal", ""))) for k, x, ms in self.entries()]))
         if sig == getattr(self, "ov_sig", None) and not force and self.rows:
             return                      # nothing changed: keep the rows (and whatever you're hovering)
         self.ov_sig = sig
@@ -1410,13 +1443,19 @@ class InboxPanel(QWidget):
             unread_done = kind == "done" and x["unread"]
             color = ACCENT if unread_done else {"alert": ALERT, "done": DONE, "working": "#E8B04B"}.get(kind, MUTED)
             right = {"alert": "needs you", "working": "working"}.get(kind) or ago(ms) or kind
+            if kind == "working":
+                t0 = self.prompt_ts.get(x.get("terminal", "")) or \
+                    self.work_seen.setdefault((x.get("terminal"), x.get("turn")), now)
+                right = "working · " + span(now - t0)
             ps = self.prompts.get(x.get("terminal", "")) or []
             last = ps[-1] if ps else ""
             sub = x.get("title", "")
             if kind == "working" and last:
                 sub = "› " + " ".join(last.split())
+            step = " ".join((x.get("step") or "").split()) if kind == "working" else ""
             r = Row(color, x["where"], sub, right, bold=x["unread"] or kind == "alert",
-                    draft=self.draft_key(x) in self.drafts)
+                    draft=self.draft_key(x) in self.drafts, step=step, stoppable=kind == "working")
+            r.stop_clicked.connect(lambda x=x: self.stop_agent(x))
             if last:
                 t = last if len(last) < 700 else last[:700] + "…"
                 head = html.escape(x.get("title") or x["where"])
@@ -1551,6 +1590,12 @@ class InboxPanel(QWidget):
         self.open_btn = QPushButton("Open in Herdr")
         self.open_btn.setObjectName("ghost")
         self.open_btn.clicked.connect(self.open_in_herdr)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.setObjectName("ghost")
+        self.stop_btn.setToolTip("Stop this agent, like Esc in Claude Code (x)")
+        self.stop_btn.clicked.connect(lambda: self.stop_agent())
+        self.stop_btn.hide()
+        head.addWidget(self.stop_btn)
         head.addWidget(self.open_btn)
         head.addWidget(self.icon_button("help", "Keyboard shortcuts (?)", self.show_help))
         head.addWidget(self.icon_button("close", "Close (Esc)", self.hide))
@@ -1682,7 +1727,7 @@ class InboxPanel(QWidget):
         self.rec = CircleButton("mic", LINE, TEXT)
         self.rec.clicked.connect(self.toggle_rec)
         self.send = CircleButton("send", ACCENT, BG)
-        self.send.setToolTip("Send (Ctrl+Enter)")
+        self.send.setToolTip("Send (Enter)")
         self.send.clicked.connect(self.do_send)
         self.trash = QPushButton()
         self.trash.setObjectName("icon")
@@ -1862,6 +1907,7 @@ class InboxPanel(QWidget):
             self.save_draft()
         self.reply.setPlainText(self.drafts.get(self.draft_key(item), ""))
         self.hist_i = -1
+        self.stop_btn.setVisible(kind == "working" and bool(term))
         self.fetch_prompts([a for a in self.agents if a["terminal"] == term], force=True)
         self.current_for_shots = item
         self.reply.moveCursor(self.reply.textCursor().MoveOperation.End)
@@ -1900,12 +1946,33 @@ class InboxPanel(QWidget):
                 w_.setEnabled(can)
         self.reply.setEnabled(can)
         self.rec.setEnabled(can)
-        self.reply.setPlaceholderText(("Add to its queue…" if k == "working" else "Reply or give it a new task…") + "  (Ctrl+Enter sends)"
+        self.reply.setPlaceholderText(("Add to its queue…" if k == "working" else "Reply or give it a new task…") + "  (Enter sends · Shift+Enter new line)"
                                       if can else "This session isn't in Herdr, so you can't reply here.")
         self.sync_send()
         self.say("")
         self.stack.setCurrentIndex(1)
         self.setFocus()
+
+    def stop_agent(self, x=None):
+        """Press Claude Code's stop key in that agent (Herdr's `hc interrupt`)."""
+        x = x or self.current or {}
+        term = x.get("terminal")
+        if not term:
+            return
+        self.toast(f"Stopping {x.get('where', term)}…")
+
+        def work():
+            try:
+                out = subprocess.run([HC, "interrupt", term, "--timeout", "5"], capture_output=True, text=True, timeout=12)
+                ok = out.returncode == 0
+            except Exception:
+                ok = False
+            self.stopped.emit(x.get("where", term), ok)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_stopped(self, where, ok):
+        self.toast(f"Stopped {where}" if ok else f"Couldn't stop {where}")
+        self.fetch_agents()
 
     def open_in_herdr(self):
         if self.current and self.current["terminal"]:
@@ -2505,7 +2572,7 @@ class InboxPanel(QWidget):
         self.recording = False
         self.rec.setEnabled(bool(self.current and self.current["terminal"]))
         self.set_mic_look(False)
-        self.reply.setPlaceholderText("Reply…  (Ctrl+Enter sends)")
+        self.reply.setPlaceholderText("Reply…  (Enter sends · Shift+Enter new line)")
         self.sync_send()
         self.say(msg)
 
@@ -2571,6 +2638,15 @@ class InboxPanel(QWidget):
                     else:
                         self.slash_pick(self.slash_sel)
                 return True
+        if obj is self.reply and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) \
+                and (not self.vim.enabled or self.vim.mode == "INSERT"):
+            mods = e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+            if mods == Qt.KeyboardModifier.ShiftModifier:
+                self.reply.textCursor().insertText("\n")       # Shift+Enter: new line
+                return True
+            if mods == Qt.KeyboardModifier.NoModifier:
+                self.do_send()                                  # Enter: send
+                return True
         if obj is self.reply and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) \
                 and not e.modifiers() and (not self.vim.enabled or self.vim.mode == "INSERT") and self.prompt_history(e.key()):
             return True
@@ -2631,6 +2707,9 @@ class InboxPanel(QWidget):
             if t == "/":
                 self.search.setFocus()
                 return self.search.selectAll()
+            if t == "x" and self.rows:
+                x, kind = self.rows[self.sel].data
+                return self.stop_agent(x) if kind == "working" else None
             if t == "o" and self.rows:
                 x, _kind = self.rows[self.sel].data
                 if x.get("terminal") and herdr_focus(x["terminal"]):
@@ -2654,6 +2733,8 @@ class InboxPanel(QWidget):
                 return self.set_view("convo")
             if t == "o":
                 return self.open_in_herdr()
+            if t == "x" and self.stop_btn.isVisible():
+                return self.stop_agent()
             if t == "d":
                 return self.trash_draft()
             if t == "s":
