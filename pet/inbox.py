@@ -750,6 +750,36 @@ class CircleButton(QPushButton):
             p.drawLine(QPointF(x, y + 4.5), QPointF(x, y + 8))
 
 
+class StopButton(QPushButton):
+    """Round ■ button, painted by hand so the square is always dead centre."""
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setToolTip("Stop this agent (like Esc in Claude Code)")
+        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+
+    def enterEvent(self, e):
+        self.update(); super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.update(); super().leaveEvent(e)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        hot = self.underMouse()
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(ALERT if hot else LINE), 1))
+        p.setBrush(QColor("#3A2326") if hot else Qt.GlobalColor.transparent)
+        p.drawEllipse(r)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(ALERT if hot else MUTED))
+        sq = 8
+        p.drawRoundedRect(QRectF(r.center().x() - sq / 2, r.center().y() - sq / 2, sq, sq), 1.5, 1.5)
+
+
 class Row(QPushButton):
     """One session in the overview: dot, name (+ session title), status on the right."""
     hovered = pyqtSignal(object, bool)
@@ -805,15 +835,7 @@ class Row(QPushButton):
         h.addWidget(r, 0, Qt.AlignmentFlag.AlignVCenter)
         labels.append(r)
         if stoppable:
-            sb = QPushButton()
-            sb.setIcon(icon("stop", MUTED, 14))
-            sb.setIconSize(QSize(14, 14))
-            sb.setFixedSize(26, 26)
-            sb.setCursor(Qt.CursorShape.PointingHandCursor)
-            sb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            sb.setToolTip("Stop this agent (like Esc in Claude Code)")
-            sb.setStyleSheet(f"QPushButton {{ background: transparent; border: 1px solid {LINE}; border-radius: 13px; }}"
-                             f" QPushButton:hover {{ background: #3A2326; border-color: {ALERT}; }}")
+            sb = StopButton()
             sb.clicked.connect(self.stop_clicked.emit)
             h.addWidget(sb, 0, Qt.AlignmentFlag.AlignVCenter)
         for w in labels:
