@@ -1808,6 +1808,8 @@ class InboxPanel(QWidget):
         else:
             item["summary"] = ""
         self.added.emit(item)
+        if term:     # read its chat now, so clicking the notification opens it instantly
+            QTimer.singleShot(400, lambda it=item: self.prefetch(it))
         if self.isVisible():
             self.fetch_agents()
 
@@ -1974,6 +1976,8 @@ class InboxPanel(QWidget):
         self.say("")
         self.stack.setCurrentIndex(1)
         self.setFocus()
+        if self.view == "live":
+            self.fetch_screen()        # set_view asked before the page switched, and was turned away
 
     def stop_agent(self, x=None):
         """Press Claude Code's stop key in that agent (Herdr's `hc interrupt`)."""
