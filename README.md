@@ -19,39 +19,39 @@ Claude Code agents.
 
 ## Requirements
 
-- Linux with X11 (tested on Pop!_OS 22.04 / GNOME). Wayland and macOS are not supported yet.
-- Python 3.10+, `parec` / `paplay` (PulseAudio or PipeWire), Node.js (only to regenerate sprites).
+- **macOS** (Apple Silicon or Intel) or **Linux with X11** (tested on Pop!_OS 22.04 / GNOME). Wayland is not supported.
+- Python 3.9+.
+- Linux only: `parec` / `paplay` (PulseAudio or PipeWire) and `libxcb-cursor0`.
 - [Claude Code](https://claude.com/claude-code).
 - Optional: [Herdr](#herdr) for the agents panel, replies, rename and new agents.
 
 ## Install
 
 ```sh
-git clone <this repo> ~/code/morten
-cd ~/code/morten
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-bin/morten            # starts him in the background; log: /tmp/morten-$USER.log
+git clone https://github.com/jonagull/morten.git
+cd morten
+./install.sh
 ```
 
-If Qt complains about `xcb-cursor0`, install `libxcb-cursor0`.
+The installer:
 
-### Connect Claude Code
+1. makes a Python environment in `.venv` and installs the packages,
+2. adds Morten's hooks (and a silent status line, if you don't have one) to `~/.claude/settings.json`,
+   merging with what's there and writing a backup first,
+3. sets him to start at login and starts him now.
 
-Add hooks to `~/.claude/settings.json` (merge with what you have):
+On macOS, allow these for your terminal in System Settings → Privacy & Security, then run
+`bin/morten stop && bin/morten`:
 
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/code/morten/bin/pet-notify working", "timeout": 5 }] }],
-    "PreToolUse":       [{ "hooks": [{ "type": "command", "command": "~/code/morten/bin/pet-notify working", "timeout": 5 }] }],
-    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/code/morten/bin/pet-notify working", "timeout": 5 }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "~/code/morten/bin/pet-notify needs_input", "timeout": 5 }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "~/code/morten/bin/pet-notify done", "timeout": 5 }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/code/morten/bin/pet-notify session_end", "timeout": 5 }] }]
-  }
-}
-```
+- **Input Monitoring:** typing along, and the global shortcuts
+- **Microphone:** voice replies
+- **Screen Recording:** the screenshot tool
+
+Commands:
+
+- `bin/morten` starts him, `bin/morten stop` stops him.
+- `bin/morten-setup --remove` takes the hooks and autostart out again.
+- Log: `~/.morten/morten.log` (macOS) or `/tmp/morten-$USER.log` (Linux).
 
 The hook always exits 0 within ~20 ms, so it can never slow down or block Claude Code.
 
@@ -61,12 +61,11 @@ Global (set on first start, change them in Settings):
 
 | Key | |
 |---|---|
-| Ctrl+Alt+M | open / close the panel |
-| Ctrl+Alt+R | voice reply to the top agent |
+| Ctrl+Alt+M (Mac: Ctrl+Option+M) | open / close the panel |
+| Ctrl+Alt+R (Mac: Ctrl+Option+R) | voice reply to the top agent |
 
-Plan limits (5-hour / weekly bars) come from Claude Code's status line: add
-`"statusLine": {"type": "command", "command": "~/code/morten/bin/pet-status"}` to `~/.claude/settings.json`.
-It prints nothing, so your status line stays empty.
+Plan limits (5-hour / weekly bars) come from Claude Code's status line. `install.sh` sets
+`bin/pet-status` as your status line if you don't have one; it prints nothing, so your status line stays empty.
 
 In the panel press `?` for all keys (`j`/`k`, Enter, `/` search, `n` new agent, `R` rename,
 Space record, `s` screenshot, `,` settings …).
@@ -80,7 +79,8 @@ agents list, replies, rename and new agents need it.
 
 ## Privacy
 
-- Keyboard: only the *time* of each key press is used, never which key.
+- Keyboard: only the *time* of each key press is used, never which key. On macOS the key is also
+  compared against Morten's two shortcuts, then dropped; it is never stored or logged.
 - Voice is transcribed locally (faster-whisper `base.en`); no audio leaves your machine.
 - Hooks send Morten (over a local socket) only the event name, session id, transcript path,
   Herdr terminal id and, for permission prompts, the prompt text.
@@ -88,9 +88,10 @@ agents list, replies, rename and new agents need it.
 ## Layout
 
 ```
-bin/       morten (launcher), pet-notify (Claude hook), pet-sound
+bin/       morten (launcher), morten-setup (hooks + autostart), pet-notify (Claude hook),
+           pet-status (plan limits), pet-sound
 pet/       app.py (the dog), inbox.py (panel), vim.py, snip.py, toast.py,
-           machines.py, usage.py, keys.py (GNOME shortcuts)
+           machines.py, usage.py, keys.py (shortcuts), plat.py (macOS / Linux differences)
 design/    morten.js: the sprite, drawn in code
 tools/     make_sprites.js, make_sounds.py, previews
 assets/    generated sprites and sounds

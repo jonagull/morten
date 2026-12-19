@@ -5,7 +5,7 @@ Sends {"event", "session_id"} to the pet's socket. Never blocks or fails
 Claude Code: always exits 0, gives up after ~100 ms. If Morten isn't
 running, plays the sound itself for done / needs_input.
 """
-import json, os, socket, subprocess, sys
+import json, os, socket, subprocess, sys  # noqa: E401
 
 def main():
     if os.environ.get("MORTEN_INTERNAL"):   # Morten's own summary runs: not a real session
@@ -27,7 +27,7 @@ def main():
         "cwd": str(data.get("cwd", "")),
         "terminal": os.environ.get("HC_TERMINAL_ID", ""),
     }) + "\n"
-    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "desktop-pet.sock")
+    path = os.path.join((os.environ.get("XDG_RUNTIME_DIR") or (os.path.expanduser("~/.morten") if sys.platform == "darwin" else "/tmp")), "desktop-pet.sock")
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(0.1)

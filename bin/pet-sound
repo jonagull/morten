@@ -8,5 +8,5 @@ case "$1" in
 esac
 [ -f "$f" ] || f="$fb"
 cat >/dev/null 2>&1          # drain the hook JSON on stdin
-(paplay "$f" >/dev/null 2>&1 &) 2>/dev/null
+if command -v afplay >/dev/null; then (afplay "$f" >/dev/null 2>&1 &); else (paplay "$f" >/dev/null 2>&1 &); fi 2>/dev/null
 exit 0

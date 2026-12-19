@@ -18,6 +18,7 @@ from PyQt6.QtGui import QAction, QActionGroup, QColor, QCursor, QPainter, QPixma
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
 from inbox import InboxPanel  # noqa: E402
 from toast import Toast  # noqa: E402
 
@@ -26,7 +27,7 @@ SPRITES = ROOT / "assets" / "sprites"
 SOUNDS = ROOT / "assets" / "sounds"
 CONFIG = Path.home() / ".config" / "desktop-pet" / "config.json"
 FRAME_W, FRAME_H = 40, 38
-SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "desktop-pet.sock")
+SOCKET = os.path.join(plat.runtime_dir(), "desktop-pet.sock")
 SESSION_STALE_S = 15 * 60  # forget a 'working' session that went silent
 
 TICK_MS = 120            # ~8 fps
@@ -53,8 +54,14 @@ def save_config(cfg):
 
 
 class KeyTicks(QObject):
-    """Bridges pynput's thread to Qt. Emits only 'a key was pressed'."""
+    """Bridges pynput's thread to Qt. Emits only 'a key was pressed'.
+    On macOS it also matches Morten's own global shortcuts (keys.json); the key is
+    compared and dropped, never stored or logged."""
     tick = pyqtSignal()
+    hotkey = pyqtSignal(str)
+    MODS = {"ctrl": "ctrl", "ctrl_l": "ctrl", "ctrl_r": "ctrl", "alt": "alt", "alt_l": "alt", "alt_r": "alt",
+            "alt_gr": "alt", "shift": "shift", "shift_l": "shift", "shift_r": "shift",
+            "cmd": "cmd", "cmd_l": "cmd", "cmd_r": "cmd"}
 
     def start(self):
         try:
@@ -64,9 +71,33 @@ class KeyTicks(QObject):
             return
         # The callback ignores the key argument on purpose: nothing about
         # which key was pressed is read, stored or logged.
-        self.listener = keyboard.Listener(on_press=lambda _key: self.tick.emit())
+        if not plat.IS_MAC:
+            self.listener = keyboard.Listener(on_press=lambda _key: self.tick.emit())
+        else:
+            self.held = set()
+            self.listener = keyboard.Listener(on_press=self._mac_press, on_release=self._mac_release)
         self.listener.daemon = True
         self.listener.start()
+
+    def _mac_press(self, key):
+        self.tick.emit()
+        name = getattr(key, "name", None)
+        if name in self.MODS:
+            self.held.add(self.MODS[name])
+            return
+        if not self.held:
+            return
+        import keys
+        vk = getattr(key, "vk", None)
+        for accel, event in keys.bindings().items():
+            mods, k = keys.parse(accel)
+            if mods == self.held and (keys.MAC_VK.get(k) == vk or name == k):
+                self.hotkey.emit(event)
+
+    def _mac_release(self, key):
+        name = getattr(key, "name", None)
+        if name in self.MODS:
+            self.held.discard(self.MODS[name])
 
 
 class Morten(QWidget):
@@ -139,6 +170,7 @@ class Morten(QWidget):
 
         self.keys = KeyTicks()
         self.keys.tick.connect(self.on_key)
+        self.keys.hotkey.connect(lambda ev: self.on_claude(ev, ""))
         self.keys.start()
 
     # ----- geometry -----
@@ -222,6 +254,7 @@ class Morten(QWidget):
         if self.inbox.isVisible() and self.inbox.isActiveWindow():
             self.inbox.hide()
         elif self.inbox.isVisible():
+            plat.mac_activate()
             self.inbox.raise_()
             self.inbox.activateWindow()
             self.inbox.force_focus()
@@ -287,7 +320,7 @@ class Morten(QWidget):
         f = SOUNDS / f"{name}.wav"
         if f.exists():
             try:
-                subprocess.Popen(["paplay", str(f)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                plat.play(f)
             except Exception:
                 pass
 
@@ -462,8 +495,12 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Morten")
     app.setQuitOnLastWindowClosed(True)
+    plat.mac_accessory_app()
     pet = Morten()
     pet.show()
+    for w in (pet, pet.inbox, pet.toast):
+        w.winId()                       # make the native window now so it can be tweaked
+        plat.mac_float(w)
     sys.exit(app.exec())
 
 

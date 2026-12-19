@@ -9,7 +9,8 @@ try:
     data = json.loads(sys.stdin.read() or "{}")
     rl = data.get("rate_limits")
     if rl:
-        d = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+        d = (os.environ.get("XDG_RUNTIME_DIR") or (os.path.expanduser("~/.morten") if sys.platform == "darwin" else "/tmp"))
+        os.makedirs(d, exist_ok=True)
         path = os.path.join(d, "morten-limits.json")
         tmp = path + f".{os.getpid()}"
         with open(tmp, "w") as f:

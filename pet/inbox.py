@@ -14,6 +14,8 @@ import threading
 import time
 from pathlib import Path
 
+import plat
+
 from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QScrollArea, QStackedWidget, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QTextEdit,
@@ -236,9 +238,18 @@ class Dictation(QObject):
     def start(self):
         self.audio = bytearray()
         self.running, self.cancelled = True, False
-        self.proc = subprocess.Popen(["parec", "--format=s16le", f"--rate={self.RATE}", "--channels=1", "--latency-msec=50"],
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        threading.Thread(target=self._read, daemon=True).start()
+        if plat.IS_MAC:  # no parec on macOS: read the mic through PortAudio
+            import sounddevice as sd
+
+            def got(data, _frames, _time, _status):
+                with self.lock:
+                    self.audio.extend(bytes(data))
+            self.stream = sd.RawInputStream(samplerate=self.RATE, channels=1, dtype="int16", callback=got)
+            self.stream.start()
+        else:
+            self.proc = subprocess.Popen(["parec", "--format=s16le", f"--rate={self.RATE}", "--channels=1",
+                                          "--latency-msec=50"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def stop(self, cancel=False):
@@ -247,6 +258,13 @@ class Dictation(QObject):
         if self.proc:
             self.proc.terminate()
         self.proc = None
+        st, self.stream = getattr(self, "stream", None), None
+        if st:
+            try:
+                st.stop()
+                st.close()
+            except Exception:
+                pass
 
     def _read(self):
         proc = self.proc
@@ -578,8 +596,7 @@ def herdr_focus(terminal):
     try:
         subprocess.run([app, "do", "agent.focus", json.dumps({"terminal": terminal})],
                        capture_output=True, text=True, timeout=3)
-        if shutil.which("wmctrl"):
-            subprocess.run(["wmctrl", "-x", "-a", "herdr"], capture_output=True, timeout=2)
+        plat.raise_app("Herdr")
         return True
     except Exception:
         return False
@@ -751,7 +768,7 @@ def human(n):
     return str(int(n))
 
 
-LIMITS_FILE = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "morten-limits.json"
+LIMITS_FILE = Path(plat.runtime_dir()) / "morten-limits.json"
 
 
 def _until(ts):
@@ -2031,7 +2048,7 @@ class InboxPanel(QWidget):
             th.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             th.setStyleSheet(f"QPushButton {{ border: 1px solid {LINE}; border-radius: 6px; padding: 0; background: {BG}; }}"
                              f" QPushButton:hover {{ border-color: {ACCENT}; }}")
-            th.clicked.connect(lambda _c, f=f: subprocess.Popen(["xdg-open", f]))
+            th.clicked.connect(lambda _c, f=f: plat.open_file(f))
             x = QPushButton("×", box)
             x.setGeometry(54, 0, 22, 22)
             x.setToolTip("Remove this screenshot")
@@ -2429,7 +2446,7 @@ class InboxPanel(QWidget):
         self.sound_pills = pills([("On", False), ("Off", True)], False, lambda v: self.pet and self.pet.set_muted(v))
         line("Sounds", self.sound_pills, "Chime when an agent finishes or needs you")
         lay.addStretch(1)
-        foot = QLabel(f"Log: /tmp/morten-{os.environ.get('USER', '')}.log")
+        foot = QLabel(f"Log: {plat.LOG}")
         foot.setStyleSheet(f"font-size: 11px; color: {MUTED};")
         lay.addWidget(foot)
         return page
@@ -2757,6 +2774,7 @@ class InboxPanel(QWidget):
     def force_focus(self):
         if self.windowHandle():
             self.windowHandle().requestActivate()
+        plat.mac_activate()
         if self.isVisible() and not self.isActiveWindow() and shutil.which("xdotool"):
             subprocess.run(["xdotool", "windowactivate", str(int(self.winId()))], capture_output=True, timeout=2)
         self.setFocus()

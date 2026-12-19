@@ -1,6 +1,14 @@
 #!/bin/sh
-# Start Morten in the background (only one at a time).
-DIR="$(dirname "$(readlink -f "$0")")/.."
-pgrep -f "morten/pet/app.py" >/dev/null && { echo "Morten is already running."; exit 0; }
-LD_LIBRARY_PATH="$DIR/.vendor/root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" setsid "$DIR/.venv/bin/python" "$(readlink -f "$DIR/pet/app.py")" >/tmp/morten-$USER.log 2>&1 < /dev/null &
+# Start Morten in the background (only one at a time). `bin/morten stop` stops him.
+DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+APP="$DIR/pet/app.py"
+if [ "$1" = stop ]; then pkill -f "$APP" && echo "Morten stopped."; exit 0; fi
+pgrep -f "$APP" >/dev/null && { echo "Morten is already running."; exit 0; }
+if [ "$(uname)" = Darwin ]; then
+  mkdir -p "$HOME/.morten"
+  nohup "$DIR/.venv/bin/python" "$APP" >"$HOME/.morten/morten.log" 2>&1 </dev/null &
+else
+  LD_LIBRARY_PATH="$DIR/.vendor/root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    setsid "$DIR/.venv/bin/python" "$APP" >"/tmp/morten-$USER.log" 2>&1 </dev/null &
+fi
 echo "Morten started."

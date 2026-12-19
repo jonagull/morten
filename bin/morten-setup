@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Connect Morten to Claude Code and (optionally) start him at login.
+
+  bin/morten-setup            add hooks + statusLine to ~/.claude/settings.json, enable autostart
+  bin/morten-setup --remove   take them out again
+
+Merges into your existing settings (a backup is written first) and never touches
+hooks that aren't Morten's.
+"""
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+NOTIFY = str(ROOT / "bin" / "pet-notify")
+STATUS = str(ROOT / "bin" / "pet-status")
+SETTINGS = Path.home() / ".claude" / "settings.json"
+EVENTS = {"UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working",
+          "Notification": "needs_input", "Stop": "done", "SessionEnd": "session_end"}
+MAC = sys.platform == "darwin"
+
+
+def is_ours(cmd):
+    return "pet-notify" in cmd or "pet-sound" in cmd
+
+
+def settings(remove):
+    s = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
+    if SETTINGS.exists():
+        backup = SETTINGS.with_name(f"settings.json.bak-morten-{int(time.time())}")
+        shutil.copy2(SETTINGS, backup)
+        print("backup:", backup)
+    hooks = s.setdefault("hooks", {})
+    for ev in list(hooks):  # drop old Morten hooks, keep everyone else's
+        groups = []
+        for g in hooks[ev]:
+            hs = [h for h in g.get("hooks", []) if not is_ours(h.get("command", ""))]
+            if hs:
+                groups.append({**g, "hooks": hs})
+        if groups:
+            hooks[ev] = groups
+        else:
+            del hooks[ev]
+    if not remove:
+        for ev, arg in EVENTS.items():
+            hooks.setdefault(ev, []).append({"hooks": [{"type": "command", "command": f"{NOTIFY} {arg}", "timeout": 5}]})
+    if not hooks:
+        s.pop("hooks")
+    sl = s.get("statusLine", {}).get("command", "")
+    if remove and "pet-status" in sl:
+        s.pop("statusLine")
+    elif not remove and not sl:
+        s["statusLine"] = {"type": "command", "command": STATUS}
+    elif not remove and "pet-status" not in sl:
+        print("note: you already have a statusLine, so the plan-limit bars stay off.")
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps(s, indent=2) + "\n")
+    print(("removed from " if remove else "hooks added to ") + str(SETTINGS))
+
+
+def autostart(remove):
+    if MAC:
+        p = Path.home() / "Library" / "LaunchAgents" / "com.morten.pet.plist"
+        body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.morten.pet</string>
+  <key>ProgramArguments</key><array><string>{ROOT}/bin/morten</string></array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+"""
+    else:
+        p = Path.home() / ".config" / "autostart" / "morten.desktop"
+        body = f"""[Desktop Entry]
+Type=Application
+Name=Morten
+Comment=A desk dog that watches your Claude Code agents
+Exec={ROOT}/bin/morten
+X-GNOME-Autostart-enabled=true
+"""
+    if remove:
+        p.unlink(missing_ok=True)
+        print("autostart off")
+    else:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body)
+        print("starts at login:", p)
+
+
+if __name__ == "__main__":
+    rm = "--remove" in sys.argv
+    settings(rm)
+    if "--no-autostart" not in sys.argv:
+        autostart(rm)

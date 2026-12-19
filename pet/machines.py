@@ -72,6 +72,7 @@ def all_stats(hc):
 import os
 import shutil
 import socket
+import sys
 _prev = {}
 
 
@@ -98,6 +99,17 @@ def _cpu_temp():
 
 
 def local_stats():
+    if sys.platform == "darwin":
+        d = {"machine": "this Mac", "state": "connected", "local": True}
+        try:
+            r = subprocess.run(["sh"], input=STATS_SH, capture_output=True, text=True, timeout=15)
+            for line in r.stdout.splitlines():
+                k, _, v = line.partition("=")
+                if k and v.strip():
+                    d[k.strip()] = v.strip()
+        except Exception:
+            pass
+        return d
     d = {"machine": "this PC", "state": "connected", "local": True, "name": socket.gethostname()}
     try:
         d["cpu"] = str(_cpu_pct())
