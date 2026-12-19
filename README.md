@@ -12,6 +12,7 @@ Claude Code agents.
   - every agent, grouped: Needs you / Done (unread, blue dot) / Running / Recent
   - open one to see the chat as Claude Code shows it, live
   - reply by typing (with optional Vim keys) or by voice (local Whisper, live text)
+  - type `/` for Claude Code's commands and every skill the agent can use (yours, the project's, plugins')
   - attach screenshots (press `s`, drag an area)
   - rename agents, start new ones
   - CPU / GPU / RAM / power / heat for this PC and connected machines

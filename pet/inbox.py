@@ -1032,6 +1032,7 @@ class InboxPanel(QWidget):
     machines_ready = pyqtSignal(object)
     usage_ready = pyqtSignal(object)
     renamed = pyqtSignal(str)
+    slash_ready = pyqtSignal(object, object)   # (key, items)
     folders_ready = pyqtSignal(object)
     new_done = pyqtSignal(str, str)
 
@@ -1469,6 +1470,26 @@ class InboxPanel(QWidget):
         self.shots_row.setSpacing(6)
         self.shots_row.addStretch(1)
         cv.addLayout(self.shots_row)
+        # "/" menu: Claude Code commands and skills, shown while the reply is just "/word"
+        self.slash_box = QWidget()
+        sb = QVBoxLayout(self.slash_box)
+        sb.setContentsMargins(0, 0, 0, 4)
+        sb.setSpacing(0)
+        self.slash_rows = []
+        for _ in range(7):
+            r = QLabel()
+            r.setTextFormat(Qt.TextFormat.RichText)
+            r.setCursor(Qt.CursorShape.PointingHandCursor)
+            r.mousePressEvent = (lambda _e, n=len(self.slash_rows): self.slash_pick(n))
+            sb.addWidget(r)
+            self.slash_rows.append(r)
+        self.slash_hint = QLabel()
+        self.slash_hint.setStyleSheet(f"color: {MUTED}; font-size: 11px; padding: 4px 8px 0 8px;")
+        sb.addWidget(self.slash_hint)
+        self.slash_box.hide()
+        self.slash_items, self.slash_sel, self.slash_all, self.slash_key = [], 0, {}, None
+        self.slash_ready.connect(self.on_slash_ready)
+        cv.addWidget(self.slash_box)
         cl = QHBoxLayout()
         cl.setSpacing(6)
         cv.addLayout(cl)
@@ -1479,6 +1500,7 @@ class InboxPanel(QWidget):
         self.reply.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.reply.textChanged.connect(self.sync_send)
         self.reply.textChanged.connect(self.grow_reply)
+        self.reply.textChanged.connect(self.update_slash)
         cl.addWidget(self.reply, 1)
         from vim import Vim
         self.vim = Vim(self.reply)
@@ -1976,6 +1998,82 @@ class InboxPanel(QWidget):
         self.reply.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded if h > 240 else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.reply.setFixedHeight(max(40, min(h, 240)))
 
+    # ----- "/" commands and skills -----
+    def slash_target(self):
+        it = getattr(self, "current", None) or {}
+        term = it.get("terminal", "")
+        return (term.split("/", 1)[0] if "/" in term else ""), term
+
+    def update_slash(self):
+        text = self.reply.toPlainText()
+        m = re.fullmatch(r"/([^\s/]*)", text)
+        if not m or self.stack.currentIndex() != 1 or text == getattr(self, "slash_dismissed", None):
+            self.slash_box.hide()
+            return
+        self.slash_dismissed = None
+        machine, term = self.slash_target()
+        if term not in self.slash_all:
+            self.slash_all[term] = None             # loading
+            def work(machine=machine, term=term):
+                import slash
+                cwd = herdr_space(term)[1] if term else ""
+                self.slash_ready.emit(term, slash.scan(HC, machine, cwd))
+            threading.Thread(target=work, daemon=True).start()
+        self.slash_query = m.group(1)
+        self.slash_sel = 0
+        self.paint_slash()
+
+    def on_slash_ready(self, term, items):
+        self.slash_all[term] = items
+        if self.slash_box.isVisible() or re.fullmatch(r"/\S*", self.reply.toPlainText()):
+            self.update_slash()
+
+    def paint_slash(self):
+        import slash
+        _m, term = self.slash_target()
+        allv = self.slash_all.get(term)
+        if allv is None:
+            self.slash_items = []
+            for r in self.slash_rows:
+                r.hide()
+            self.slash_hint.setText("Loading commands and skills…")
+            self.slash_box.show()
+            return
+        found = slash.match(allv, self.slash_query)
+        self.slash_items = found[:len(self.slash_rows)]
+        if not self.slash_items:
+            self.slash_box.hide()
+            return
+        self.slash_sel = min(self.slash_sel, len(self.slash_items) - 1)
+        px = max(12, getattr(self, "text_px", 15) - 2)
+        for i, r in enumerate(self.slash_rows):
+            if i >= len(self.slash_items):
+                r.hide()
+                continue
+            it = self.slash_items[i]
+            on = i == self.slash_sel
+            desc = it["desc"]
+            if len(desc) > 58:
+                desc = desc[:56].rstrip() + "…"
+            esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            r.setText(f"<span style='color:{TEXT if on else '#D9D4CC'}; font-weight:600'>/{esc(it['name'])}</span>"
+                      f" <span style='color:{MUTED}; font-size:{px - 2}px'>{esc(it['kind'])}</span><br>"
+                      f"<span style='color:{MUTED}; font-size:{px - 1}px'>{esc(desc)}</span>")
+            r.setStyleSheet(f"font-size: {px}px; padding: 5px 8px; border-radius: 8px;"
+                            f" background: {'#2B3A52' if on else 'transparent'};")
+            r.show()
+        more = len(found) - len(self.slash_items)
+        self.slash_hint.setText(("↑↓ choose · Tab/Enter pick · Esc close") + (f" · {more} more, keep typing" if more > 0 else ""))
+        self.slash_box.show()
+
+    def slash_pick(self, n):
+        if n >= len(self.slash_items):
+            return
+        self.reply.setPlainText("/" + self.slash_items[n]["name"] + " ")
+        self.reply.moveCursor(self.reply.textCursor().MoveOperation.End)
+        self.slash_box.hide()
+        self.reply.setFocus()
+
     def sync_send(self):
         has_term = bool(self.current and self.current["terminal"])
         has_shots = bool(self.current and self.shots.get(self.draft_key(self.current)))
@@ -2237,6 +2335,26 @@ class InboxPanel(QWidget):
         from PyQt6.QtCore import QEvent
         if not hasattr(self, "new_task"):        # still building the panel
             return False
+        if obj is self.reply and self.slash_box.isVisible() and \
+                e.type() in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
+            k, ctrl = e.key(), bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            nav = {Qt.Key.Key_Down: 1, Qt.Key.Key_Up: -1}
+            if ctrl and k == Qt.Key.Key_N:
+                nav[k] = 1
+            if ctrl and k == Qt.Key.Key_P:
+                nav[k] = -1
+            if k in nav or k in (Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
+                e.accept()
+                if e.type() == QEvent.Type.KeyPress:
+                    if k in nav:
+                        self.slash_sel = (self.slash_sel + nav[k]) % max(1, len(self.slash_items))
+                        self.paint_slash()
+                    elif k == Qt.Key.Key_Escape:
+                        self.slash_box.hide()
+                        self.slash_dismissed = self.reply.toPlainText()
+                    else:
+                        self.slash_pick(self.slash_sel)
+                return True
         if obj is self.reply and e.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
             self.composer.setProperty("focused", "true" if e.type() == QEvent.Type.FocusIn else "false")
             self.composer.style().unpolish(self.composer)
