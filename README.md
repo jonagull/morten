@@ -24,37 +24,80 @@ Claude Code agents.
   - CPU / GPU / RAM / power / heat for this PC and connected machines
   - token usage for the last 24 hours
 
-## Requirements
+## Getting started
 
-- **macOS** (Apple Silicon or Intel) or **Linux with X11** (tested on Pop!_OS 22.04 / GNOME). Wayland is not supported.
-- Python 3.9+.
-- Linux only: `parec` / `paplay` (PulseAudio or PipeWire) and `libxcb-cursor0`.
-- [Claude Code](https://claude.com/claude-code).
-- Optional: [Herdr](#do-i-need-herdr) for the agents panel, replies, rename and new agents.
+Takes about 5 minutes. You need [Claude Code](https://claude.com/claude-code) installed.
+[Herdr](#do-i-need-herdr) is optional.
 
-## Install
+### macOS (Apple Silicon or Intel)
 
-```sh
-git clone https://github.com/jonagull/morten.git ~/code/morten
-cd ~/code/morten
-./install.sh
-```
+1. Install the tools, if you don't have them:
+   ```sh
+   xcode-select --install          # git
+   brew install python@3.12        # Python (https://brew.sh for Homebrew)
+   ```
+2. Download and install Morten:
+   ```sh
+   git clone https://github.com/jonagull/morten.git ~/code/morten
+   cd ~/code/morten
+   ./install.sh
+   ```
+3. Open **System Settings → Privacy & Security** and turn these on for your terminal app
+   (Terminal, iTerm, Ghostty…, or Herdr if you run it from there):
+   - **Input Monitoring:** typing along, and the global shortcuts
+   - **Microphone:** voice replies
+   - **Screen Recording:** the screenshot tool
+4. Restart him so the permissions take effect:
+   ```sh
+   morten restart
+   ```
 
-That's it: he appears in the bottom-right corner. The installer:
+Shortcuts on a Mac: **Ctrl+Option+M** opens the panel, **Ctrl+Option+R** starts a voice reply.
 
-1. makes a Python environment in `.venv` and installs the packages,
+### Linux (X11)
+
+Tested on Pop!_OS 22.04 / GNOME. Wayland is not supported.
+
+1. Install the tools:
+   ```sh
+   sudo apt install git python3-venv libxcb-cursor0 pulseaudio-utils
+   ```
+2. Download and install Morten:
+   ```sh
+   git clone https://github.com/jonagull/morten.git ~/code/morten
+   cd ~/code/morten
+   ./install.sh
+   ```
+
+Shortcuts: **Ctrl+Alt+M** opens the panel, **Ctrl+Alt+R** starts a voice reply.
+
+### What the installer does
+
+1. makes a Python environment in `.venv` and installs the packages (Python 3.9+, it picks 3.12/3.13 when it can),
 2. adds Morten's hooks (and a silent status line, if you don't have one) to `~/.claude/settings.json`,
    merging with what's there and writing a backup first,
 3. adds the `morten` command (a link in `~/.local/bin`, or Homebrew's `bin` on a Mac),
-4. sets him to start at login and starts him now.
+4. sets him to start at login and starts him now. He appears in the bottom-right corner.
 
-Claude Code sessions that were already open pick up the hooks after a restart.
+Claude Code sessions that were already open pick up the hooks after you restart them.
 
-On macOS, allow these for your terminal in System Settings → Privacy & Security, then run `morten restart`:
+### Updating
 
-- **Input Monitoring:** typing along, and the global shortcuts
-- **Microphone:** voice replies
-- **Screen Recording:** the screenshot tool
+```sh
+morten update
+```
+
+It pulls the latest version from GitHub, updates the packages and hooks, restarts him and lists what changed.
+
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `morten: command not found` | The installer printed a line to add `~/.local/bin` to your PATH. Add it to `~/.zshrc` (Mac) or `~/.bashrc`, then open a new terminal. Or run `~/code/morten/bin/morten`. |
+| He doesn't react to Claude | Restart your Claude Code sessions (hooks load at startup). Run `/hooks` in Claude to check they're there, or `morten setup` to add them again. |
+| No typing / shortcuts / screenshots on a Mac | The permissions in step 3 aren't on for the app you started him from. Turn them on, then `morten restart`. |
+| `morten update` says it couldn't update | Your copy has local changes. To match GitHub exactly: `cd ~/code/morten && git fetch && git reset --hard origin/main && ./install.sh` |
+| Anything else | `morten logs` shows what went wrong. |
 
 ## Commands
 
