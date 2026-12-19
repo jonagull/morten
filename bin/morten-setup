@@ -18,7 +18,8 @@ NOTIFY = str(ROOT / "bin" / "pet-notify")
 STATUS = str(ROOT / "bin" / "pet-status")
 SETTINGS = Path.home() / ".claude" / "settings.json"
 EVENTS = {"UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working",
-          "Notification": "needs_input", "Stop": "done", "SessionEnd": "session_end"}
+          "Notification": "needs_input", "Stop": "done", "SessionEnd": "session_end",
+          "PostToolUseFailure": "failed", "StopFailure": "failed_stop"}
 MAC = sys.platform == "darwin"
 
 

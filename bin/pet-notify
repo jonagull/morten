@@ -11,12 +11,15 @@ def main():
     if os.environ.get("MORTEN_INTERNAL"):   # Morten's own summary runs: not a real session
         return
     event = sys.argv[1] if len(sys.argv) > 1 else "working"
+    stop_failed = event == "failed_stop"
+    if stop_failed:
+        event = "failed"
     data = {}
     try:
         data = {} if sys.stdin is None or sys.stdin.isatty() or event in ("open_panel", "record") else json.loads(sys.stdin.read() or "{}")
     except Exception:
         pass
-    ntype = str(data.get("notification_type", ""))
+    ntype = "stop" if stop_failed else str(data.get("notification_type", ""))
     msg = json.dumps({
         "event": event,
         "session_id": str(data.get("session_id", "")),

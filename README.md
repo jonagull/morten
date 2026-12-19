@@ -8,6 +8,9 @@ Claude Code agents.
 - Bouncing dots while Claude is working, a hop and a soft chime when it's done,
   a red **!** when it needs you.
 - His eyes follow your mouse.
+- Scroll anywhere and he rolls a little mouse wheel, looking up or down (scroll hard and he gets dizzy).
+- Rub the cursor back and forth over him to pet him (hearts). Drag him and his legs dangle.
+- A failed tool call or turn gets a sad face and a red X.
 - Click him (or press **Ctrl+Alt+M**) for the agents panel:
   - every agent, grouped: Needs you / Done (unread, blue dot) / Running / Recent
   - open one to see the chat as Claude Code shows it, live
@@ -80,7 +83,8 @@ agents list, replies, rename and new agents need it.
 
 ## Privacy
 
-- Keyboard: only the *time* of each key press is used, never which key. On macOS the key is also
+- Keyboard: only the *time* of each key press is used, never which key.
+- Mouse wheel: only the scroll direction is used, never where or what you scroll. On macOS the key is also
   compared against Morten's two shortcuts, then dropped; it is never stored or logged.
 - Voice is transcribed locally (faster-whisper `base.en`); no audio leaves your machine.
 - Hooks send Morten (over a local socket) only the event name, session id, transcript path,

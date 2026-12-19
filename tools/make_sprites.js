@@ -1,4 +1,4 @@
-// Renders design/morten.js into horizontal PNG strips: assets/sprites/<state>.png (40x38 frames, transparent).
+// Renders design/morten.js into horizontal PNG strips: assets/sprites/<state>.png (40x42 frames, transparent).
 var M = require('../design/morten.js'), zlib = require('zlib'), fs = require('fs'), path = require('path');
 var OUT = path.join(__dirname, '..', 'assets', 'sprites');
 var SHEETS = {
@@ -8,7 +8,15 @@ var SHEETS = {
   working: [2, 3, 4, 5, 6, 7].map(function (t) { return { mode: 'working', t: t }; }),
   done: [0, 1, 2, 3].map(function (t) { return { mode: 'done', t: t }; }),
   alert: [{ mode: 'alert', t: 3 }],
-  sleep: [{ mode: 'sleep', t: 0 }, { mode: 'sleep', t: 4 }]
+  sleep: [{ mode: 'sleep', t: 0 }, { mode: 'sleep', t: 4 }],
+  // pupils for these are drawn by the app (eyes stay white)
+  scroll_down: [0, 1].map(function (i) { return { mode: 'idle', t: i, scroll: i, dir: 1, fx: 'arrows', nod: 1 }; })
+    .concat([2, 3, 4, 5, 6].map(function (i) { return { mode: 'idle', t: i, scroll: i, dir: 1, fx: 'arrows', nod: 1 }; })),
+  scroll_up: [0, 1, 2, 3, 4, 5, 6].map(function (i) { return { mode: 'idle', t: i, scroll: -i, dir: -1, fx: 'arrows' }; }),
+  scroll_fast: [0, 1, 2, 3].map(function (i) { return { mode: 'idle', t: i, scroll: i * 2, dir: 1, fx: 'arrows', eyes: 'swirl', mouth: 'wobble' }; }),
+  pet: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(function (t) { return { mode: 'idle', t: t, eyes: 'happy', blush: true, wag: true, fx: 'hearts', mouth: 'smile' }; }),
+  drag: [0, 1, 0, -1].map(function (sh, t) { return { mode: 'idle', t: t, dangle: true, eyes: 'wide', mouth: 'o', fx: 'swing', shift: sh }; }),
+  failed: [0, 1, 2, 3, 4, 5].map(function (t) { return { mode: 'idle', t: t, eyes: 'sad', mouth: 'wobble', fx: 'oops' }; })
 };
 function crc(b) { var c, t = []; for (var n = 0; n < 256; n++) { c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } var x = 0xFFFFFFFF; for (var i = 0; i < b.length; i++) x = t[(x ^ b[i]) & 0xFF] ^ (x >>> 8); return (x ^ 0xFFFFFFFF) >>> 0; }
 function chunk(ty, d) { var l = Buffer.alloc(4); l.writeUInt32BE(d.length); var td = Buffer.concat([Buffer.from(ty), d]); var c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); }

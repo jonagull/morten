@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SPRITES = ROOT / "assets" / "sprites"
 SOUNDS = ROOT / "assets" / "sounds"
 CONFIG = Path.home() / ".config" / "desktop-pet" / "config.json"
-FRAME_W, FRAME_H = 40, 38
+FRAME_W, FRAME_H = 40, 42
 SOCKET = os.path.join(plat.runtime_dir(), "desktop-pet.sock")
 SESSION_STALE_S = 15 * 60  # forget a 'working' session that went silent
 
@@ -59,6 +59,7 @@ class KeyTicks(QObject):
     compared and dropped, never stored or logged."""
     tick = pyqtSignal()
     hotkey = pyqtSignal(str)
+    scrolled = pyqtSignal(int)   # +1 up / -1 down; only the direction is used
     MODS = {"ctrl": "ctrl", "ctrl_l": "ctrl", "ctrl_r": "ctrl", "alt": "alt", "alt_l": "alt", "alt_r": "alt",
             "alt_gr": "alt", "shift": "shift", "shift_l": "shift", "shift_r": "shift",
             "cmd": "cmd", "cmd_l": "cmd", "cmd_r": "cmd"}
@@ -78,6 +79,13 @@ class KeyTicks(QObject):
             self.listener = keyboard.Listener(on_press=self._mac_press, on_release=self._mac_release)
         self.listener.daemon = True
         self.listener.start()
+        try:
+            from pynput import mouse
+            self.mouse = mouse.Listener(on_scroll=lambda _x, _y, _dx, dy: dy and self.scrolled.emit(1 if dy > 0 else -1))
+            self.mouse.daemon = True
+            self.mouse.start()
+        except Exception as e:
+            print("scroll reaction off:", e, file=sys.stderr)
 
     def _mac_press(self, key):
         self.tick.emit()
@@ -134,6 +142,11 @@ class Morten(QWidget):
         self.t = 0
         self.drag_offset = None
         self.hot_until = 0.0
+        self.pet_until = self.fail_until = self.scroll_until = 0.0
+        self.rub, self.last_mouse = [], None
+        self.dragging = False
+        self.scroll_dir, self.scroll_energy, self.scroll_phase = 1, 0.0, 0
+        self.setMouseTracking(True)     # hover moves, for petting
 
         self.apply_size()
         self.place()
@@ -171,6 +184,7 @@ class Morten(QWidget):
         self.keys = KeyTicks()
         self.keys.tick.connect(self.on_key)
         self.keys.hotkey.connect(lambda ev: self.on_claude(ev, ""))
+        self.keys.scrolled.connect(self.on_scroll)
         self.keys.start()
 
     # ----- geometry -----
@@ -187,10 +201,20 @@ class Morten(QWidget):
     # ----- state -----
     def mode(self):
         now = time.monotonic()
+        if self.dragging:
+            return "drag"
         if now < self.celebrate_until:
             return "done"
+        if now < self.fail_until:
+            return "failed"
         if self.base == "alert":
             return "alert"
+        if now < self.pet_until:
+            return "pet"
+        if now < self.scroll_until:
+            if self.scroll_energy > 7:
+                return "scroll_fast"
+            return "scroll_up" if self.scroll_dir > 0 else "scroll_down"
         if now < self.typing_until:
             # overheat with hysteresis: once hot, stay hot at least 2 s, so it doesn't flicker
             recent = [p for p in self.presses if now - p < HOT_WINDOW_S]
@@ -202,6 +226,18 @@ class Morten(QWidget):
         if now - self.last_activity > SLEEP_AFTER_S:
             return "sleep"
         return "idle"
+
+    def on_scroll(self, d):
+        now = time.monotonic()
+        if self.scroll_dir != d:
+            self.scroll_energy = 0.0
+        self.scroll_dir = d
+        self.scroll_energy = min(14.0, self.scroll_energy + 1.0)
+        self.scroll_phase += 1
+        self.scroll_until = now + 0.9
+        self.last_activity = now
+        self.wake()
+        self.update()
 
     def on_key(self):
         now = time.monotonic()
@@ -280,7 +316,11 @@ class Morten(QWidget):
                 print("inbox:", e, file=sys.stderr)
         elif event in ("working", "session_end"):
             self.inbox.forget(sid)
-        if event == "working":
+        if event == "failed":          # a tool call or the whole turn hit an error
+            self.fail_until = now + 2.5
+            if ntype == "stop":
+                self.sessions.pop(sid, None)
+        elif event == "working":
             self.sessions[sid] = ("working", now)
         elif event == "needs_input":
             if ntype == "idle_prompt":
@@ -310,6 +350,7 @@ class Morten(QWidget):
 
     def on_tick(self):
         self.t += 1
+        self.scroll_energy *= 0.8
         # sleeping: slow the timer right down to save CPU
         self.timer.setInterval(500 if self.mode() == "sleep" else TICK_MS)
         self.update()
@@ -334,6 +375,8 @@ class Morten(QWidget):
             return frames[1] if self.blinking(m) and len(frames) > 1 else frames[0]
         if m == "sleep":
             return frames[(self.t // 2) % len(frames)]
+        if m.startswith("scroll"):
+            return frames[self.scroll_phase % len(frames)]
         return frames[self.t % len(frames)]
 
     def paintEvent(self, _e):
@@ -360,7 +403,7 @@ class Morten(QWidget):
         p.setPen(QColor("#FFFFFF"))
         p.drawText(1, 1, d, d, Qt.AlignmentFlag.AlignCenter, str(min(n, 9)))
 
-    PUPIL_MODES = ("idle", "typing", "working", "alert")
+    PUPIL_MODES = ("idle", "typing", "working", "alert", "scroll_up", "scroll_down")
 
     def pupil_targets(self, m):
         """Per eye: pupil offset inside the eye white, in sprite px (0..eye-pupil), as floats."""
@@ -376,8 +419,10 @@ class Morten(QWidget):
             dist = math.hypot(vx, vy) or 1.0
             reach = min(1.0, dist / (14.0 * sc))   # reaches the rim quickly, so it really looks at you
             tx, ty = mid + vx / dist * reach * mid * 1.15, mid + vy / dist * reach * mid * 1.15
-            if m == "working":
-                ty = 0.0                           # thinking: eyes up
+            if m in ("working", "scroll_up"):
+                ty = 0.0                           # thinking / scrolling up: eyes up
+            elif m == "scroll_down":
+                ty = float(span)
             out.append((min(span, max(0.0, tx)), min(span, max(0.0, ty))))
         return out
 
@@ -419,12 +464,33 @@ class Morten(QWidget):
             self.press_pos = e.globalPosition().toPoint()
 
     def mouseMoveEvent(self, e):
+        pos = e.globalPosition().toPoint()
         if self.drag_offset is not None:
-            self.move(e.globalPosition().toPoint() - self.drag_offset)
+            if not self.dragging and self.press_pos and (pos - self.press_pos).manhattanLength() >= 4:
+                self.dragging = True
+                self.wake()
+            self.move(pos - self.drag_offset)
+            return
+        # petting: rub the cursor back and forth over him
+        now = time.monotonic()
+        if self.last_mouse is not None:
+            self.rub = [(t, d) for t, d in self.rub if now - t < 1.2] + [(now, (pos - self.last_mouse).manhattanLength())]
+            if sum(d for _t, d in self.rub) > 60 * self.scale and len(self.rub) > 8:
+                if now >= self.pet_until:
+                    self.wake()
+                self.pet_until = now + 1.6
+                self.last_activity = now
+        self.last_mouse = pos
+
+    def leaveEvent(self, _e):
+        self.last_mouse, self.rub = None, []
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton and self.drag_offset is not None:
             self.drag_offset = None
+            self.dragging = False
+            self.rub = []
+            self.update()
             moved = (e.globalPosition().toPoint() - self.press_pos).manhattanLength() if self.press_pos else 99
             if moved < 4:  # a click, not a drag: open / close the inbox
                 if self.inbox.isVisible():
