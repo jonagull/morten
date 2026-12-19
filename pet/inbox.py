@@ -1301,14 +1301,16 @@ class InboxPanel(QWidget):
         head.addWidget(self.icon_button("help", "Keyboard shortcuts (?)", self.show_help))
         head.addWidget(self.icon_button("close", "Close (Esc)", self.hide))
         lay.addLayout(head)
-        self.toast_lbl = QLabel("")
-        self.toast_lbl.setStyleSheet(f"color: {DONE}; font-size: 12px; font-weight: 600; padding: 0 2px;")
+        self.toast_lbl = QLabel("", self)        # floats over whichever page is showing
+        self.toast_lbl.setStyleSheet(f"QLabel {{ color: {TEXT}; background: #26262C; border: 1px solid {LINE};"
+                                     f" border-radius: 13px; font-family: {FONT}; font-size: 12px; font-weight: 600;"
+                                     f" padding: 5px 12px; }}")
+        self.toast_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         from PyQt6.QtWidgets import QGraphicsOpacityEffect
         self.toast_lbl.setGraphicsEffect(QGraphicsOpacityEffect(self.toast_lbl))
         self.toast_lbl.hide()
         self.toast_timer = QTimer(self)
         self.toast_timer.timeout.connect(self.fade_toast)
-        lay.addWidget(self.toast_lbl)
         self.usage_box = QWidget()
         ub = QVBoxLayout(self.usage_box)
         ub.setContentsMargins(0, 0, 0, 0)
@@ -2536,7 +2538,19 @@ class InboxPanel(QWidget):
                    else f"Copied {len(text):,} characters")
 
     def toast(self, msg):
-        self.toast_lbl.setText(msg)
+        ok = msg.rstrip().endswith("✓") or msg.startswith(("Copied", "Stopped", "Shortcut set"))
+        msg = msg.rstrip().rstrip("✓").rstrip()
+        self.toast_lbl.setText(("<span style='color:%s'>✓</span>&nbsp;&nbsp;" % DONE if ok else "") + html.escape(msg))
+        self.toast_lbl.adjustSize()
+        page = self.stack.currentWidget() if hasattr(self, "stack") else self
+        g = page.mapTo(self, page.rect().topLeft()) if page is not self else self.rect().topLeft()
+        x = g.x() + (page.width() - self.toast_lbl.width()) // 2
+        if self.stack.currentIndex() == 1 and self.composer.isVisible():     # just above the reply box
+            y = self.composer.mapTo(self, QPoint(0, 0)).y() - self.toast_lbl.height() - 10
+        else:
+            y = g.y() + page.height() - self.toast_lbl.height() - 24
+        self.toast_lbl.move(x, max(g.y() + 8, y))
+        self.toast_lbl.raise_()
         self.toast_lbl.show()
         eff = self.toast_lbl.graphicsEffect()
         eff.setOpacity(1.0)
