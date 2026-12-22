@@ -98,6 +98,42 @@ def _cpu_temp():
     return None
 
 
+def _win_stats(d):
+    import ctypes
+    import platform
+
+    class MEM(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in
+                    ("tp", "ap", "tf", "af", "tv", "av", "ae")]
+    m = MEM()
+    m.len = ctypes.sizeof(MEM)
+    if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+        d["mem"] = str(m.load)
+    i, k, u = (ctypes.c_ulonglong() for _ in range(3))
+    if ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(i), ctypes.byref(k), ctypes.byref(u)):
+        idle, total = i.value, k.value + u.value   # kernel time already includes idle
+        pi, pt = _prev.get("cpu", (idle, total))
+        _prev["cpu"] = (idle, total)
+        d["cpu"] = str(0 if total == pt else round(100 * (1 - (idle - pi) / (total - pt))))
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+            d["chip"] = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+    except Exception:
+        d["chip"] = platform.processor()
+
+
+def _linux_stats(d):
+    d["cpu"] = str(_cpu_pct())
+    with open("/proc/cpuinfo") as f:
+        d["chip"] = next((l.split(":", 1)[1].strip() for l in f if l.startswith("model name")), "")
+    mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo") if l.split()[1].isdigit()}
+    d["mem"] = str(round(100 * (1 - mi["MemAvailable"] / mi["MemTotal"])))
+    t = _cpu_temp()
+    if t is not None:
+        d["temp"] = str(t)
+
+
 def local_stats():
     if sys.platform == "darwin":
         d = {"machine": "this Mac", "state": "connected", "local": True}
@@ -112,14 +148,10 @@ def local_stats():
         return d
     d = {"machine": "this PC", "state": "connected", "local": True, "name": socket.gethostname()}
     try:
-        d["cpu"] = str(_cpu_pct())
-        with open("/proc/cpuinfo") as f:
-            d["chip"] = next((l.split(":", 1)[1].strip() for l in f if l.startswith("model name")), "")
-        mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo") if l.split()[1].isdigit()}
-        d["mem"] = str(round(100 * (1 - mi["MemAvailable"] / mi["MemTotal"])))
-        t = _cpu_temp()
-        if t is not None:
-            d["temp"] = str(t)
+        if sys.platform == "win32":
+            _win_stats(d)
+        else:
+            _linux_stats(d)
     except Exception:
         pass
     smi = shutil.which("nvidia-smi")

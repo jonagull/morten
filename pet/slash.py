@@ -6,6 +6,7 @@ The scan runs as a small Python script, locally or on a remote machine through
 """
 import json
 import subprocess
+import sys
 import time
 
 BUILTIN = [
@@ -113,7 +114,7 @@ def scan(hc, machine, cwd):
         if machine:
             cmd = [hc, "exec", "-i", "--on", machine, "python3", "-", cwd]
         else:
-            cmd = ["python3", "-", cwd]
+            cmd = [sys.executable, "-", cwd]
         r = subprocess.run(cmd, input=SCAN, capture_output=True, text=True, timeout=20)
         found = json.loads(r.stdout or "[]")
     except Exception:

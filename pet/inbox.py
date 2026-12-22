@@ -239,7 +239,7 @@ class Dictation(QObject):
     def start(self):
         self.audio = bytearray()
         self.running, self.cancelled = True, False
-        if plat.IS_MAC:  # no parec on macOS: read the mic through PortAudio
+        if not plat.IS_LINUX:  # no parec on macOS/Windows: read the mic through PortAudio
             import sounddevice as sd
 
             def got(data, _frames, _time, _status):
@@ -334,7 +334,7 @@ class Dictation(QObject):
 # ---------- panel ----------
 BG, CARD, LINE, TEXT, MUTED = "#18181B", "#222226", "#2F2F35", "#F2EFEA", "#9C978F"
 ACCENT, DONE, ALERT = "#F2EFEA", "#4CC38A", "#FF5A55"
-FONT = "'Fira Sans', 'Ubuntu', 'Noto Sans', sans-serif"
+FONT = "'Fira Sans', 'Ubuntu', 'Noto Sans', 'Segoe UI', sans-serif"
 
 ACCENT = "#4C9BFF"   # unread / focus
 
@@ -372,7 +372,7 @@ QPushButton#pill {{ background: transparent; color: {MUTED}; border: 1px solid {
 QPushButton#pill:hover {{ color: {TEXT}; }}
 QPushButton#pill[active="true"] {{ background: {CARD}; color: {TEXT}; border-color: #45454D; }}
 """
-BODY_CSS = f"p {{ margin-top: 0px; margin-bottom: 10px; }} li {{ margin-bottom: 4px; }} ul {{ margin-top: 0px; margin-bottom: 10px; -qt-list-indent: 1; }} code {{ font-family: 'Fira Mono', monospace; color: #F5C88A; }} h1, h2, h3 {{ font-size: 14px; margin: 8px 0 4px 0; }} a {{ color: #8EC5FF; }}"
+BODY_CSS = f"p {{ margin-top: 0px; margin-bottom: 10px; }} li {{ margin-bottom: 4px; }} ul {{ margin-top: 0px; margin-bottom: 10px; -qt-list-indent: 1; }} code {{ font-family: 'Fira Mono', 'Cascadia Mono', Consolas, monospace; color: #F5C88A; }} h1, h2, h3 {{ font-size: 14px; margin: 8px 0 4px 0; }} a {{ color: #8EC5FF; }}"
 
 
 def icon(kind, color, size=32):
@@ -591,7 +591,7 @@ def screen_html(text, px=14):
         else:
             color = "#CFCAC3"
         out.append(f'<div style="color:{color}; white-space:pre-wrap;">{e}</div>')
-    return (f"<div style=\"font-family:'Fira Mono','DejaVu Sans Mono',monospace; font-size:{px}px; line-height:140%;\">"
+    return (f"<div style=\"font-family:'Fira Mono','DejaVu Sans Mono','Cascadia Mono',Consolas,monospace; font-size:{px}px; line-height:140%;\">"
             + "".join(out) + "</div>")
 
 
@@ -1086,7 +1086,7 @@ class KeyCapture(QPushButton):
 
     def look(self, on):
         self.setStyleSheet(f"QPushButton {{ background: {CARD}; color: {TEXT}; border: 1px solid {ACCENT if on else LINE};"
-                           f" border-radius: 8px; padding: 6px 12px; font-family: 'Fira Mono', monospace; font-size: 12px; }}"
+                           f" border-radius: 8px; padding: 6px 12px; font-family: 'Fira Mono', 'Cascadia Mono', Consolas, monospace; font-size: 12px; }}"
                            f" QPushButton:hover {{ border-color: {ACCENT}; }}")
 
     def show_accel(self, accel):
@@ -1229,8 +1229,8 @@ class InboxPanel(QWidget):
         fl.addWidget(self.stack)
         self.stack.addWidget(self.build_overview())
         self.stack.addWidget(self.build_detail())
-        self.stack.addWidget(self.build_help())
-        self.stack.addWidget(self.build_settings())
+        self.stack.addWidget(self.scrollable(self.build_help()))
+        self.stack.addWidget(self.scrollable(self.build_settings()))
         self.stack.addWidget(self.build_new())
         self.pet = None
         self.help_from = 0
@@ -1739,7 +1739,7 @@ class InboxPanel(QWidget):
         self.vim.leave.connect(self.setFocus)
         self.vim.submit.connect(self.do_send)
         self.vim_lbl = QLabel("")
-        self.vim_lbl.setStyleSheet(f"font-family: 'Fira Mono', monospace; font-size: 10px; font-weight: 700;"
+        self.vim_lbl.setStyleSheet(f"font-family: 'Fira Mono', 'Cascadia Mono', Consolas, monospace; font-size: 10px; font-weight: 700;"
                                    f" color: {BG}; background: {ACCENT}; border-radius: 4px; padding: 1px 5px;")
         self.vim_lbl.hide()
         self.vim.mode_changed.connect(self.on_vim_mode)
@@ -2038,6 +2038,8 @@ class InboxPanel(QWidget):
             v = home
         if v == "summary" and not self.has_summary:
             v = home
+        if v == "live" and not it0.get("terminal"):   # the live chat comes from Herdr; without it, read the transcript
+            v = "convo" if it0.get("transcript") else "full"
         self.view = v
         it = self.current or {}
         self.live_timer.stop()
@@ -2789,6 +2791,16 @@ class InboxPanel(QWidget):
                 sb = self.body.verticalScrollBar(); return sb.setValue(sb.value() - 60)
         super().keyPressEvent(e)
 
+    def scrollable(self, page):
+        """Long pages scroll instead of squeezing their rows until the text is clipped."""
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        scroll.setWidget(page)
+        return scroll
+
     def build_help(self):
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -2808,7 +2820,7 @@ class InboxPanel(QWidget):
                 row = QHBoxLayout()
                 kl = QLabel(key)
                 kl.setFixedWidth(110)
-                kl.setStyleSheet(f"font-family: 'Fira Mono', monospace; font-size: 12px; color: {TEXT};"
+                kl.setStyleSheet(f"font-family: 'Fira Mono', 'Cascadia Mono', Consolas, monospace; font-size: 12px; color: {TEXT};"
                                  f" background: {CARD}; border: 1px solid {LINE}; border-radius: 6px; padding: 2px 8px;")
                 wl = QLabel(what)
                 wl.setStyleSheet(f"font-size: 13px; color: {TEXT};")
@@ -3128,7 +3140,7 @@ class InboxPanel(QWidget):
         self.vim_lbl.setText(m)
         self.vim_lbl.setVisible(bool(m) and m != "INSERT")
         col = "#E8B04B" if m.startswith("VISUAL") else ACCENT
-        self.vim_lbl.setStyleSheet(f"font-family: 'Fira Mono', monospace; font-size: 10px; font-weight: 700;"
+        self.vim_lbl.setStyleSheet(f"font-family: 'Fira Mono', 'Cascadia Mono', Consolas, monospace; font-size: 10px; font-weight: 700;"
                                    f" color: {BG}; background: {col}; border-radius: 4px; padding: 1px 5px;")
 
     def set_vim(self, on):
@@ -3233,6 +3245,8 @@ class InboxPanel(QWidget):
         if self.windowHandle():
             self.windowHandle().requestActivate()
         plat.mac_activate()
+        if self.isVisible() and not self.isActiveWindow():
+            plat.win_activate(self)
         if self.isVisible() and not self.isActiveWindow() and shutil.which("xdotool"):
             subprocess.run(["xdotool", "windowactivate", str(int(self.winId()))], capture_output=True, timeout=2)
         self.setFocus()

@@ -71,13 +71,32 @@ Tested on Pop!_OS 22.04 / GNOME. Wayland is not supported.
 
 Shortcuts: **Ctrl+Alt+M** opens the panel, **Ctrl+Alt+R** starts a voice reply.
 
+### Windows 10 / 11
+
+1. Install the tools, if you don't have them:
+   ```powershell
+   winget install Git.Git Python.Python.3.12
+   ```
+2. Download and install Morten (in a new terminal, so `git` and Python are on your PATH):
+   ```powershell
+   git clone https://github.com/jonagull/morten.git $HOME\code\morten
+   cd $HOME\code\morten
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+Shortcuts: **Ctrl+Alt+M** opens the panel, **Ctrl+Alt+R** starts a voice reply. On keyboards where
+AltGr is Ctrl+Alt (Norwegian, German, …), AltGr+M opens it too; pick another key in Settings if that bites.
+
+Claude Code runs hooks through Git Bash on Windows, so the hooks call the `.venv` Python directly.
+The hook reaches Morten over a named pipe instead of a socket, and each call takes ~200 ms (Python starts slower on Windows).
+
 ### What the installer does
 
 1. makes a Python environment in `.venv` and installs the packages (Python 3.9+, it picks 3.12/3.13 when it can),
 2. adds Morten's hooks (and a silent status line, if you don't have one) to `~/.claude/settings.json`,
    merging with what's there and writing a backup first,
-3. adds the `morten` command (a link in `~/.local/bin`, or Homebrew's `bin` on a Mac),
-4. sets him to start at login and starts him now. He appears in the bottom-right corner.
+3. adds the `morten` command (a link in `~/.local/bin`, or Homebrew's `bin` on a Mac; `morten.cmd` in `~\.local\bin` on Windows),
+4. sets him to start at login (a shortcut in the Startup folder on Windows) and starts him now. He appears in the bottom-right corner.
 
 Claude Code sessions that were already open pick up the hooks after you restart them.
 
@@ -112,7 +131,7 @@ It pulls the latest version from GitHub, updates the packages and hooks, restart
 | `morten setup` | re-add the Claude Code hooks and start-at-login |
 | `morten uninstall` | remove the hooks, start-at-login and the `morten` command (the folder stays) |
 
-Log: `~/.morten/morten.log` (macOS) or `/tmp/morten-$USER.log` (Linux).
+Log: `~/.morten/morten.log` (macOS and Windows) or `/tmp/morten-$USER.log` (Linux).
 
 The hook always exits 0 within ~20 ms, so it can never slow down or block Claude Code.
 
@@ -144,6 +163,8 @@ No. Morten works with plain Claude Code in any terminal. Herdr adds the agents p
 | Rename agents, start new ones, other machines' stats | | ✓ |
 
 The panel reads and talks to agents through Herdr's `hc` CLI (`hc ls`, `hc read`, `hc send`, `hc put`).
+Without Herdr, opening an agent shows its conversation from the transcript instead of the live chat.
+
 
 ## Privacy
 
@@ -151,16 +172,17 @@ The panel reads and talks to agents through Herdr's `hc` CLI (`hc ls`, `hc read`
 - Mouse wheel: only the scroll direction is used, never where or what you scroll. On macOS the key is also
   compared against Morten's two shortcuts, then dropped; it is never stored or logged.
 - Voice is transcribed locally (faster-whisper `base.en`); no audio leaves your machine.
-- Hooks send Morten (over a local socket) only the event name, session id, transcript path,
+- Hooks send Morten (over a local socket, or a named pipe on Windows) only the event name, session id, transcript path,
   Herdr terminal id and, for permission prompts, the prompt text.
 
 ## Layout
 
 ```
+install.ps1, bin/morten.ps1: the Windows installer and CLI
 bin/       morten (the CLI), morten-setup (hooks + autostart), pet-notify (Claude hook),
            pet-status (plan limits), pet-sound
 pet/       app.py (the dog), inbox.py (panel), vim.py, snip.py, toast.py,
-           machines.py, usage.py, keys.py (shortcuts), plat.py (macOS / Linux differences)
+           machines.py, usage.py, keys.py (shortcuts), plat.py (macOS / Linux / Windows differences)
 design/    morten.js: the sprite, drawn in code
 tools/     make_sprites.js, make_sounds.py, previews
 assets/    generated sprites and sounds

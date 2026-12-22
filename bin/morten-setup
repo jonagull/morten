@@ -16,6 +16,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NOTIFY = str(ROOT / "bin" / "pet-notify")
 STATUS = str(ROOT / "bin" / "pet-status")
+WIN = sys.platform == "win32"
+if WIN:  # no shebangs on Windows: run the scripts with the venv's Python (forward slashes, since hooks run in Git Bash)
+    _py = (ROOT / ".venv" / "Scripts" / "python.exe").as_posix()
+    NOTIFY = f'"{_py}" -I "{Path(NOTIFY).as_posix()}"'
+    STATUS = f'"{_py}" -I "{Path(STATUS).as_posix()}"'
 SETTINGS = Path.home() / ".claude" / "settings.json"
 EVENTS = {"UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working",
           "Notification": "needs_input", "Stop": "done", "SessionEnd": "session_end",
@@ -28,7 +33,7 @@ def is_ours(cmd):
 
 
 def settings(remove):
-    s = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {}
+    s = json.loads(SETTINGS.read_text(encoding="utf-8")) if SETTINGS.exists() else {}
     if SETTINGS.exists():
         backup = SETTINGS.with_name(f"settings.json.bak-morten-{int(time.time())}")
         shutil.copy2(SETTINGS, backup)
@@ -57,11 +62,24 @@ def settings(remove):
     elif not remove and "pet-status" not in sl:
         print("note: you already have a statusLine, so the plan-limit bars stay off.")
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(s, indent=2) + "\n")
+    SETTINGS.write_text(json.dumps(s, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(("removed from " if remove else "hooks added to ") + str(SETTINGS))
 
 
 def autostart(remove):
+    if WIN:
+        import subprocess
+        lnk = Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Morten.lnk"
+        if remove:
+            lnk.unlink(missing_ok=True)
+            print("autostart off")
+            return
+        ps = (f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}'); "
+              f"$s.TargetPath = '{ROOT / '.venv' / 'Scripts' / 'pythonw.exe'}'; "
+              f"$s.Arguments = '\"{ROOT / 'pet' / 'app.py'}\"'; $s.WorkingDirectory = '{ROOT}'; $s.Save()")
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
+        print("starts at login:", lnk)
+        return
     if MAC:
         p = Path.home() / "Library" / "LaunchAgents" / "com.morten.pet.plist"
         body = f"""<?xml version="1.0" encoding="UTF-8"?>

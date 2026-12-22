@@ -27,7 +27,7 @@ SPRITES = ROOT / "assets" / "sprites"
 SOUNDS = ROOT / "assets" / "sounds"
 CONFIG = Path.home() / ".config" / "desktop-pet" / "config.json"
 FRAME_W, FRAME_H = 40, 42
-SOCKET = os.path.join(plat.runtime_dir(), "desktop-pet.sock")
+SOCKET = plat.PIPE if plat.IS_WIN else os.path.join(plat.runtime_dir(), "desktop-pet.sock")
 SESSION_STALE_S = 15 * 60  # forget a 'working' session that went silent
 
 TICK_MS = 120            # ~8 fps
@@ -72,7 +72,7 @@ class KeyTicks(QObject):
             return
         # The callback ignores the key argument on purpose: nothing about
         # which key was pressed is read, stored or logged.
-        if not plat.IS_MAC:
+        if not plat.OWN_HOTKEYS:
             self.listener = keyboard.Listener(on_press=lambda _key: self.tick.emit())
         else:
             self.held = set()
@@ -99,7 +99,8 @@ class KeyTicks(QObject):
         vk = getattr(key, "vk", None)
         for accel, event in keys.bindings().items():
             mods, k = keys.parse(accel)
-            if mods == self.held and (keys.MAC_VK.get(k) == vk or name == k):
+            want = (ord(k.upper()) if len(k) == 1 and k.isalnum() else None) if plat.IS_WIN else keys.MAC_VK.get(k)
+            if mods == self.held and (want == vk or name == k):
                 self.hotkey.emit(event)
 
     def _mac_release(self, key):
@@ -552,6 +553,8 @@ def _log_error(kind, value, tb):
 
 
 def main():
+    plat.redirect_output()
+    plat.hide_child_consoles()
     sys.excepthook = _log_error
     try:
         import keys

@@ -8,6 +8,7 @@ on another machine through `hc exec`), so it reads that machine's files.
 import json
 import re
 import subprocess
+import sys
 import time
 
 SCRIPT = r'''
@@ -61,7 +62,7 @@ def fetch(hc, machine, pids, force=False):
     ttl = TTL.get(machine, REMOTE_TTL)
     if hit and not force and time.time() - hit[0] < ttl and all(p in hit[1] for p in pids):
         return hit[1]
-    cmd = ["python3", "-c", SCRIPT, *pids] if not machine else \
+    cmd = [sys.executable, "-c", SCRIPT, *pids] if not machine else \
         [hc, "exec", "-i", "--on", machine, "python3", "-", *pids]
     try:
         out = subprocess.run(cmd, input=None if not machine else SCRIPT, capture_output=True,
