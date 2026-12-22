@@ -165,6 +165,12 @@ No. Morten works with plain Claude Code in any terminal. Herdr adds the agents p
 The panel reads and talks to agents through Herdr's `hc` CLI (`hc ls`, `hc read`, `hc send`, `hc put`).
 Without Herdr, opening an agent shows its conversation from the transcript instead of the live chat.
 
+### Claude desktop app
+
+Sessions in the Claude desktop app (the Code tab) run the same hooks, so Morten reacts to them too. The panel shows
+them under their session title, and **Open in Claude** (or `o`) jumps to that session in the app
+(`claude://code/continue?session=…`, looked up in `~/.claude/sessions/`). Reply there; the panel can only send replies
+through Herdr. When a session is in both, Settings → *Open sessions in* picks Claude or Herdr.
 
 ## Privacy
 

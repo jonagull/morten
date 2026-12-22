@@ -645,6 +645,22 @@ def herdr_folders():
     return out
 
 
+CLAUDE_SESSIONS = Path.home() / ".claude" / "sessions"
+
+
+def claude_app_session(sid):
+    """(local_ id, title) of the Claude desktop app session running this Claude Code session, or ('', '')."""
+    for f in CLAUDE_SESSIONS.glob("*.json"):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        host = str(d.get("hostSessionId") or "")
+        if d.get("sessionId") == sid and host.startswith("local_"):
+            return host, d.get("name") or ""
+    return "", ""
+
+
 def herdr_focus(terminal):
     """Show this agent in the Herdr app and bring its window forward."""
     app = shutil.which("herdr-app") or str(Path.home() / ".local/bin/herdr-app")
@@ -854,10 +870,10 @@ SHORTCUTS = [
     ("Anywhere", [("Ctrl+Alt+M", "Open or close Morten's panel"), ("Ctrl+Alt+R", "Voice reply to the top agent"),
                   (",", "Settings (change these shortcuts)"), ("?", "Show these shortcuts"), ("Esc", "Back / close"), ("+  /  −", "Bigger / smaller text (or right-click)")]),
     ("Agent list", [("j  /  ↓", "Next agent"), ("k  /  ↑", "Previous agent"), ("Enter", "Open agent"),
-                    ("/", "Search"), ("n", "New agent"), ("R", "Rename agent"), ("m", "Mark all done agents read"), ("o", "Open selected in Herdr")]),
+                    ("/", "Search"), ("n", "New agent"), ("R", "Rename agent"), ("m", "Mark all done agents read"), ("o", "Open selected in Claude or Herdr")]),
     ("Inside an agent", [("Space", "Start / stop recording"), ("Enter", "Send (also while recording)"),
                          ("i", "Type a reply (then Esc = vim normal mode)"), ("V  /  v", "Vim: select lines / text, then y d c p > <"), ("1  2  3", "Quick replies"), ("f", "Last reply only"),
-                         ("c", "Conversation"), ("t", "Chat (the default view)"), ("j  /  k", "Scroll the text"), ("o", "Open in Herdr"), ("d", "Trash the draft"), ("s", "Screenshot into the reply"),
+                         ("c", "Conversation"), ("t", "Chat (the default view)"), ("j  /  k", "Scroll the text"), ("o", "Open in Claude or Herdr"), ("d", "Trash the draft"), ("s", "Screenshot into the reply"),
                          ("↑  /  ↓", "In the reply box: your earlier prompts to this agent"),
                          ("x", "Stop the agent (also in the list)"),
                          ("h  /  ←", "Back to the list"), ("Enter", "Send while typing"), ("Shift+Enter", "New line")]),
@@ -1613,7 +1629,7 @@ class InboxPanel(QWidget):
         head.addLayout(titles, 1)
         self.open_btn = QPushButton("Open in Herdr")
         self.open_btn.setObjectName("ghost")
-        self.open_btn.clicked.connect(self.open_in_herdr)
+        self.open_btn.clicked.connect(self.open_session)
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setObjectName("ghost")
         self.stop_btn.setToolTip("Stop this agent, like Esc in Claude Code (x)")
@@ -1795,11 +1811,12 @@ class InboxPanel(QWidget):
         sid = msg.get("session_id") or "default"
         self.items = [i for i in self.items if i["sid"] != sid]
         term = msg.get("terminal", "")
-        where = herdr_where(term) or os.path.basename(msg.get("cwd", "")) or "Claude session"
+        app_id, app_name = claude_app_session(sid)
+        where = herdr_where(term) or app_name or os.path.basename(msg.get("cwd", "")) or "Claude session"
         text = last_reply(msg["transcript_path"]) if kind == "done" and msg.get("transcript_path") else ""
         if kind == "alert":
             text = msg.get("message") or "Claude needs your input."
-        item = {"sid": sid, "kind": kind, "terminal": term, "where": where, "transcript": msg.get("transcript_path") or self.transcripts.get(term, ""),
+        item = {"sid": sid, "kind": kind, "terminal": term, "app_session": app_id, "where": where, "transcript": msg.get("transcript_path") or self.transcripts.get(term, ""),
                 "text": text or "(No message found.)", "at": time.strftime("%H:%M"),
                 "ms": time.time() * 1000, "summary": None}
         self.items.insert(0, item)
@@ -1964,7 +1981,9 @@ class InboxPanel(QWidget):
             item["summarizing"] = True   # older finished session: summarize on demand
             threading.Thread(target=lambda it=item: self.summary_ready.emit(it, summarize(it["text"])), daemon=True).start()
         self.render_summary(item)
-        self.open_btn.setVisible(bool(term))
+        target = self.open_target(item)
+        self.open_btn.setText("Open in Claude" if target == "claude" else "Open in Herdr")
+        self.open_btn.setVisible(bool(target))
         can = bool(term)
         for k_ in range(self.quick.count()):
             w_ = self.quick.itemAt(k_).widget()
@@ -1973,7 +1992,8 @@ class InboxPanel(QWidget):
         self.reply.setEnabled(can)
         self.rec.setEnabled(can)
         self.reply.setPlaceholderText(("Add to its queue…" if k == "working" else "Reply or give it a new task…") + "  (Enter sends · Shift+Enter new line)"
-                                      if can else "This session isn't in Herdr, so you can't reply here.")
+                                      if can else "Reply in Claude: press o or Open in Claude." if item.get("app_session")
+                                      else "This session isn't in Herdr, so you can't reply here.")
         self.sync_send()
         self.say("")
         self.stack.setCurrentIndex(1)
@@ -2002,15 +2022,34 @@ class InboxPanel(QWidget):
         self.toast(f"Stopped {where}" if ok else f"Couldn't stop {where}")
         self.fetch_agents()
 
-    def open_in_herdr(self):
-        if self.current and self.current["terminal"]:
-            if herdr_focus(self.current["terminal"]):
-                if self.current["sid"]:
-                    self.forget(self.current["sid"])
-                    self.replied.emit(self.current["sid"])
-                self.hide()
-            else:
-                self.say("Couldn't reach the Herdr app.")
+    def open_target(self, item):
+        """'claude', 'herdr' or '': the setting picks when a session is in both."""
+        app, term = item.get("app_session"), item.get("terminal")
+        if app and (self.cfg.get("open_in", "claude") == "claude" or not term):
+            return "claude"
+        return "herdr" if term else ""
+
+    def open_session(self, item=None):
+        item = item or self.current
+        if not item:
+            return
+        target = self.open_target(item)
+        if target == "claude":
+            try:
+                plat.open_file(f"claude://code/continue?session={item['app_session']}")
+            except Exception:
+                return self.say("Couldn't open the Claude app.")
+            if item.get("sid"):
+                self.forget(item["sid"])
+                self.replied.emit(item["sid"])
+            self.hide()
+        elif target == "herdr" and herdr_focus(item["terminal"]):
+            if item.get("sid"):
+                self.forget(item["sid"])
+                self.replied.emit(item["sid"])
+            self.hide()
+        elif target == "herdr":
+            self.say("Couldn't reach the Herdr app.")
 
     def render_summary(self, item):
         long_ = len(item["text"]) >= 280
@@ -2754,9 +2793,7 @@ class InboxPanel(QWidget):
                 return self.stop_agent(x) if kind == "working" else None
             if t == "o" and self.rows:
                 x, _kind = self.rows[self.sel].data
-                if x.get("terminal") and herdr_focus(x["terminal"]):
-                    self.hide()
-                return
+                return self.open_session(x)
         elif page == 1:
             if k == Qt.Key.Key_Space:
                 return self.toggle_rec() if self.rec.isEnabled() or self.recording else None
@@ -2774,7 +2811,7 @@ class InboxPanel(QWidget):
             if t == "c" and self.convo_btn.isVisible():
                 return self.set_view("convo")
             if t == "o":
-                return self.open_in_herdr()
+                return self.open_session()
             if t == "x" and self.stop_btn.isVisible():
                 return self.stop_agent()
             if t == "d":
@@ -2910,6 +2947,9 @@ class InboxPanel(QWidget):
         self.vim_pills = pills([("On", True), ("Off", False)], True, self.set_vim)
         line("Vim keys in the reply box", self.vim_pills, "Esc = normal mode (hjkl w b dd cw …), i = type")
 
+        self.open_pills = pills([("Claude app", "claude"), ("Herdr", "herdr")], "claude", self.set_open_in)
+        line("Open sessions in", self.open_pills, "When a session is in both; otherwise whichever has it")
+
         section("Morten")
         self.scale_pills = pills([("2x", 2), ("3x", 3), ("4x", 4), ("5x", 5)], 3, lambda v: self.pet and self.pet.set_scale(v))
         line("Size on screen", self.scale_pills)
@@ -2930,6 +2970,7 @@ class InboxPanel(QWidget):
         self.key_msg.setText("")
         self.size_pills.repaint_pills(self.text_px)
         self.vim_pills.repaint_pills(self.vim.enabled)
+        self.open_pills.repaint_pills(self.cfg.get("open_in", "claude"))
         if self.pet is not None:
             self.scale_pills.repaint_pills(self.pet.scale)
             self.sound_pills.repaint_pills(self.pet.muted)
@@ -3142,6 +3183,17 @@ class InboxPanel(QWidget):
         col = "#E8B04B" if m.startswith("VISUAL") else ACCENT
         self.vim_lbl.setStyleSheet(f"font-family: 'Fira Mono', 'Cascadia Mono', Consolas, monospace; font-size: 10px; font-weight: 700;"
                                    f" color: {BG}; background: {col}; border-radius: 4px; padding: 1px 5px;")
+
+    def set_open_in(self, where):
+        self.cfg["open_in"] = where
+        try:
+            PANEL_CFG.parent.mkdir(parents=True, exist_ok=True)
+            PANEL_CFG.write_text(json.dumps(self.cfg))
+        except Exception:
+            pass
+        if self.current:
+            target = self.open_target(self.current)
+            self.open_btn.setText("Open in Claude" if target == "claude" else "Open in Herdr")
 
     def set_vim(self, on):
         self.vim.enabled = on
