@@ -30,6 +30,13 @@ def main():
         "cwd": str(data.get("cwd", "")),
         "terminal": os.environ.get("HC_TERMINAL_ID", ""),
     }) + "\n"
+    if sys.platform == "win32":
+        try:
+            with open(r"\\.\pipe\morten-desktop-pet-" + os.environ.get("USERNAME", ""), "wb", buffering=0) as p:
+                p.write(msg.encode())
+            return
+        except Exception:
+            pass
     path = os.path.join((os.environ.get("XDG_RUNTIME_DIR") or (os.path.expanduser("~/.morten") if sys.platform == "darwin" else "/tmp")), "desktop-pet.sock")
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -43,6 +50,16 @@ def main():
     sound = {"done": "done", "needs_input": "alert"}.get(event)
     if sound and ntype != "idle_prompt":
         here = os.path.dirname(os.path.realpath(__file__))
+        if sys.platform == "win32":
+            wav = os.path.join(here, "..", "assets", "sounds", ("alert" if sound == "alert" else "done") + ".wav")
+            pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            try:
+                subprocess.Popen([pyw, "-c", "import sys, winsound; winsound.PlaySound(sys.argv[1], winsound.SND_FILENAME)", wav],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW)
+            except Exception:
+                pass
+            return
         try:
             subprocess.Popen([os.path.join(here, "pet-sound"), sound], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

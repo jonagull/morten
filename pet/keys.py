@@ -6,11 +6,12 @@ listener (see app.py), because macOS has no command-line shortcut settings.
 Accelerators use the GNOME format everywhere, e.g. '<Control><Alt>m'.
 """
 import ast
+import builtins
 import json
 import subprocess
 from pathlib import Path
 
-from plat import IS_MAC
+from plat import IS_MAC, OWN_HOTKEYS
 
 KEYS_FILE = Path.home() / ".config" / "desktop-pet" / "keys.json"
 
@@ -59,7 +60,7 @@ def _list():
 
 
 def get(action):
-    if IS_MAC:
+    if OWN_HOTKEYS:
         return _mac_load().get(action, "")
     path = ROOT + ACTIONS[action][0] + "/"
     if path not in _list():
@@ -69,7 +70,7 @@ def get(action):
 
 def set(action, accel):
     """Bind (or with accel='' unbind) an action. Returns '' or an error message."""
-    if IS_MAC:
+    if OWN_HOTKEYS:
         d = _mac_load()
         d[action] = accel
         _mac_save(d)
@@ -87,7 +88,7 @@ def set(action, accel):
 
 
 def ensure_defaults():
-    if IS_MAC:
+    if OWN_HOTKEYS:
         d = _mac_load()
         if not d:
             _mac_save({a: v[3] for a, v in ACTIONS.items()})
@@ -103,7 +104,7 @@ def conflict(accel, skip_action=None):
     for a in ACTIONS:
         if a != skip_action and get(a).lower() == want:
             return ACTIONS[a][1]
-    if IS_MAC:
+    if OWN_HOTKEYS:
         return ""
     for schema in SCHEMAS:
         for line in _gs("list-recursively", schema).splitlines():
@@ -162,7 +163,7 @@ MAC_VK.update({"b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1
 
 def parse(accel):
     """'<Control><Alt>m' -> ({'ctrl', 'alt'}, 'm')."""
-    mods, rest = set(), accel
+    mods, rest = builtins.set(), accel  # this module's own set() shadows the builtin
     for tag, m in (("<Control>", "ctrl"), ("<Primary>", "ctrl"), ("<Alt>", "alt"), ("<Shift>", "shift"), ("<Super>", "cmd")):
         if tag in rest:
             mods.add(m)
